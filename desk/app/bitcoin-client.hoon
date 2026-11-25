@@ -962,13 +962,6 @@
     %-  emil
         caz
   ::
-      [%explorer %file-update ~]
-    ?.  ?=([%clay %writ *] sin)  cor
-    ~?  verb.config  'updating explorer ui'
-    =.  cor  (emil set-explorer-ui)
-    =.  cor  (emit watch-explorer-ui-files)
-    cor
-  ::
   ==
 ::
 ++  agent
@@ -2646,59 +2639,6 @@
   ::
   --
 ::
-++  set-explorer-ui
-  ^-  (list card)
-  =/  bek  /[(scot %p p.byk.bowl)]/[q.byk.bowl]/[(scot %da now.bowl)]
-  =/  html-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'text/html'] ~]
-    :-  ~
-    %-  as-octt:mimes:html
-    %-  en-xml:html
-    ;html(our +:(scow %p our.bowl))
-      ;head
-        ;meta(charset "utf-8");
-        ;meta(name "viewport", content "width=device-width, initial-scale=1");
-        ;title:"Bitcoin Explorer"
-        ;link(href "explorer.css", rel "stylesheet");
-      ==
-      ;body
-        ;script(src "explorer.js");
-      ==
-    ==
-  =/  css-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'text/css'] ~]
-    :-  ~
-    %-  as-octs:mimes:html
-    .^  @t
-        %cx
-        (weld bek /fil/explorer/css)
-    ==
-  =/  js-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'application/javascript'] ~]
-    :-  ~
-    %-  as-octs:mimes:html
-    .^  @t
-        %cx
-        (weld bek /fil/explorer/js)
-    ==
-  :~  [%pass /explorer/set-response/html %arvo %e %set-response '/explorer' ~ html-res]
-      [%pass /explorer/set-response/css %arvo %e %set-response '/explorer.css' ~ css-res]
-      [%pass /explorer/set-response/js %arvo %e %set-response '/explorer.js' ~ js-res]
-  ==
-::
-++  watch-explorer-ui-files
-  ^-  card
-  [%pass /explorer/file-update %arvo %c %warp our.bowl q.byk.bowl [~ %next %z da+now.bowl /fil/explorer]]
-::
   ::
 ::
 ++  init-config                                            :: TODO: find optimal default config values
@@ -2727,8 +2667,6 @@
 ::
 ++  init
   ^+  cor
-  =.  cor  (emil set-explorer-ui)
-  =.  cor  (emit watch-explorer-ui-files)
   :: %mainnet by default
   :: in order to use a test network, change the parameter below.
   :: (if the agent was already running, you must nuke it and rebuild)

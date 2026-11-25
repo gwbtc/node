@@ -1,3 +1,4 @@
+/-  *observatory
 |_  per=peer-state:ames
 ::
 ++  grab
@@ -17,7 +18,6 @@
         ['sponsor' [%s (scot %p sponsor.per)]]
         ['pass' [%s (scot %ux pass.per)]]
         ['public-keys' public-keys-json]
-        ['fief' ?~(fief.per ~ (fief-json u.fief.per))]
         ['route' ?~(route.per ~ (route-json u.route.per))]
         ['qos' qos-json]
         ['flows' flows-json]
