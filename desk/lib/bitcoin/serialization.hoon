@@ -18,7 +18,7 @@
 ::
 ++  make-wtxid
   |=  txn=transaction
-  ^-  txid
+  ^-  wtxid
   %+  shay  32
   %-  shay
       en-abet:(en-transaction:en txn)

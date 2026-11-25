@@ -53,6 +53,30 @@
 ::
 +$  block-cache         (map block-height block)
 ::
++$  state-3
+  $:  =network:b-net
+      =protocol-version:b-net
+      =services:b-net
+      =config
+      =earth-peers
+      =earth-addresses
+      =earth-blacklist
+      next-blacklist-timer=time
+      =pending-block-hash-reqs
+      =pending-block-height-reqs
+      =header-sync-req
+      =tx-inv-broadcast-queue
+      =tx-broadcast-cache
+      =best-block
+      =bh-index
+      =best-filter-header
+      =filter-headers
+      =filter-cache
+      =block-headers
+      =block-cache
+      =mempool
+  ==
+::
 +$  state-2
   $:  =network:b-net
       =protocol-version:b-net
@@ -156,14 +180,15 @@
     ==
   --
 +$  state-n
-  $%  [%2 state-2]
+  $%  [%3 state-3]
+      [%2 state-2]
       [%1 state-1]
       [%0 state-0]
   ==
 +$  card  card:agent:gall
 --
 ::
-=+  [%2 *state-2]
+=+  [%3 *state-3]
 =*  state  -
 =>
 ::
@@ -730,6 +755,27 @@
     :~  [%getdata [%msg-witness-block haz] ~]
     ==
   ::
+      [%mempool ~]                          :: NOTE: kick if mempool is disabled
+    %-  emit
+    %-  res:(mempool make-update ~^src.bowl)
+    :-  %all
+        mempool
+  ::
+      [%mempool %wtxid wtxid=@ta ~]         :: NOTE: kick if mempool is disabled
+    =/  wtx  (slav %ux wtxid.poe)
+    =/  mem  (~(get by mempool) wtx)
+    ?~  mem  cor
+    %-  emil
+    %-  ~(res ~(mempool-by-wtxid make-update ~^src.bowl) wtx)
+    :-  %put
+        mem
+  ::
+      [%mempool %script-hash script-hash=@ta ~]   :: NOTE: kick if mempool is disabled
+
+    cor
+    :: NOTE: implement /mempool/script-hash watch
+
+  ::
       [%peers ~]
     %-  emit
     %-  ~(peers make-update ~^src.bowl)
@@ -1067,6 +1113,102 @@
       txs.bok  t.txs.bok
   ==
 ::
+++  make-mempool-short-ids
+  |=  [nonce=@ud hed=block-header]
+  ^-  (map short-id=@ux =wtxid)
+  =/  key
+    ^-  @ux
+    =/  en-core  (en-block-header:en:b-ser hed)
+    =.  en-core  (en-prep:en-core 8 nonce)
+    %+  end  [3 16]
+    %-  shay
+        en-abet:en-core
+  %-  ~(rep by mempool)
+  |=  [[wtx=wtxid mem=mempool-entry] acc=(map @ux wtxid)]
+  :: compact block version 2 uses wtxid
+  =/  sid
+    %+  end  [3 6]
+    =<  dat
+    %+  siphash
+        [16 key]
+        [32 wtx]
+  %+  ~(put by acc)
+      sid
+      wtx
+::
+++  siphash                                 :: NOTE: move to independant library
+  |=  [k=byts m=byts]
+  ^-  byts
+  |^
+  ?>  =(wid.k 16)
+  ?>  (lte (met 3 dat.k) wid.k)
+  ?>  (lte (met 3 dat.m) wid.m)
+  (fin (comp m (init dat.k)))
+  :: Initialise internal state
+  ::
+  ++  init
+    |=  k=@
+    ^-  [@ @ @ @]
+    =/  k0=@  (end [6 1] k)
+    =/  k1=@  (cut 6 [1 1] k)
+    :^    (mix k0 0x736f.6d65.7073.6575)
+        (mix k1 0x646f.7261.6e64.6f6d)
+      (mix k0 0x6c79.6765.6e65.7261)
+    (mix k1 0x7465.6462.7974.6573)
+  ::
+  :: Compression rounds
+  ++  comp
+    |=  [m=byts v=[v0=@ v1=@ v2=@ v3=@]]
+    ^-  [@ @ @ @]
+    =/  len=@ud  (div wid.m 8)
+    =/  last=@  (lsh [3 7] (mod wid.m 256))
+    =|  i=@ud
+    =|  w=@
+    |-
+    =.  w  (cut 6 [i 1] dat.m)
+    ?:  =(i len)
+      =.  v3.v  (mix v3.v (mix last w))
+      =.  v  (rnd (rnd v))
+      =.  v0.v  (mix v0.v (mix last w))
+      v
+    %=  $
+      v  =.  v3.v  (mix v3.v w)
+         =.  v  (rnd (rnd v))
+         =.  v0.v  (mix v0.v w)
+         v
+      i  (add i 1)
+    ==
+  ::
+  :: Finalisation rounds
+  ++  fin
+    |=  v=[v0=@ v1=@ v2=@ v3=@]
+    ^-  byts
+    =.  v2.v  (mix v2.v 0xff)
+    =.  v  (rnd (rnd (rnd (rnd v))))
+    :-  8
+    :(mix v0.v v1.v v2.v v3.v)
+  ::
+  :: Sipround
+  ++  rnd
+    |=  [v0=@ v1=@ v2=@ v3=@]
+    ^-  [@ @ @ @]
+    =.  v0  (~(sum fe 6) v0 v1)
+    =.  v2  (~(sum fe 6) v2 v3)
+    =.  v1  (~(rol fe 6) 0 13 v1)
+    =.  v3  (~(rol fe 6) 0 16 v3)
+    =.  v1  (mix v1 v0)
+    =.  v3  (mix v3 v2)
+    =.  v0  (~(rol fe 6) 0 32 v0)
+    =.  v2  (~(sum fe 6) v2 v1)
+    =.  v0  (~(sum fe 6) v0 v3)
+    =.  v1  (~(rol fe 6) 0 17 v1)
+    =.  v3  (~(rol fe 6) 0 21 v3)
+    =.  v1  (mix v1 v2)
+    =.  v3  (mix v3 v0)
+    =.  v2  (~(rol fe 6) 0 32 v2)
+    [v0 v1 v2 v3]
+  --
+::
 ++  make-block-info
   |=  [het=block-height haz=block-hash wok=chainwork]
   ^-  block-info
@@ -1247,6 +1389,42 @@
       |=  dat=transaction:update
       ^-  (list card)
       :~  (fact sub %transaction dat)
+          end
+      ==
+    --
+  ::
+  ++  mempool
+    |%
+    ++  sub  /mempool
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool:update
+      ^-  (list card)
+      :~  (fact sub %mempool dat)
+          end
+      ==
+    --
+  ::
+  ++  mempool-by-wtxid
+    |_  wtx=wtxid
+    ++  sub  /mempool/wtxid/[(scot %ux wtx)]
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool-by-wtxid:update
+      ^-  (list card)
+      :~  (fact sub %mempool-by-wtxid dat)
+          end
+      ==
+    --
+  ::
+  ++  mempool-by-script-hash
+    |_  haz=@ux
+    ++  sub  /mempool/script-hash/[(scot %ux haz)]
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool:update
+      ^-  (list card)
+      :~  (fact sub %mempool-by-script-hash dat)
           end
       ==
     --
@@ -1670,6 +1848,7 @@
       services    services
       time        (en-earth-time now.bowl)
       user-agent  'urbit'
+      relay       &                                                      :: NOTE: disable relay by default and make it configurable
   ==
 ::
 ++  make-getcfheaders-message
@@ -1933,6 +2112,8 @@
     %-  ~(write ne:b-ser network)
     :~  [%sendheaders ~]
         [%sendaddrv2 ~]
+        [%wtxidrelay ~]                   :: NOTE: make these two messages conditional on whether mempool is enabled
+        [%sendcmpct | 2]
     ==
   ::
       %wtxidrelay
@@ -2043,7 +2224,42 @@
       %+  disconnect-peer
           ['inv message before handshake' ~^~d10]
           erp
-    :: TODO: handle block invs by sending getheaders
+    =/  inv
+      =-  %_  acc
+              msg-block  (flop msg-block)
+              msg-tx     (flop msg-tx)
+              msg-wtx    (flop msg-wtx)
+          ==
+      %+  roll  inventory.msg
+      |=  $:  [type=inventory-type hash=@ux]
+          $=  acc
+              msg-block=(list block-hash)
+              msg-tx=(list txid)
+              msg-wtx=(list wtxid)
+          ==
+      ?+  type  acc
+          :: %msg-block  acc(msg-block [hash msg-block])
+          %msg-tx     acc(msg-tx [hash msg-tx])
+          %msg-wtx    acc(msg-wtx [hash msg-wtx])
+      ==
+    ?^  msg-tx.inv
+      %+  disconnect-peer
+          ['sent msg-tx instead of msg-wtx' ~^~d10]
+          erp
+    =?  cor  .?(msg-wtx.inv)
+      =/  dat
+        ^-  inventory
+        %+  murn  msg-wtx.inv
+        |=  wtx=wtxid
+        ?:  (~(has by mempool) wtx)  ~
+        :+  ~
+            %msg-wtx
+            wtx
+      %-  emit
+      %-  ~(send tcp erp)
+      %-  ~(write ne:b-ser network)
+      :~  [%getdata dat]
+      ==
     cor
   ::
       %getdata
@@ -2075,6 +2291,19 @@
     %=  $
         inventory.msg  t.inventory.msg
     ==
+  ::
+      %tx
+    =/  wtx  (make-wtxid:b-ser transaction.msg)
+    ?:  (~(has by mempool) wtx)  cor
+
+    cor
+    :: NOTE: handle new transaction
+    :: - put in mempool and produce mempool subscription updates
+    :: - implement mempool subscription updates
+
+    :: NOTE: evict the oldest mempool entry if the new transaction puts the size over the limit
+
+
   ::
       %block
     ?.  handshake-done.erd
@@ -2723,6 +2952,7 @@
       blacklist-cleanup-interval                   ~d1
       filter-cache-range                           100.000
       block-cache-range                            144
+      mempool-max-txs                              80.000
   ==
 ::
 ++  init
@@ -2762,12 +2992,40 @@
   =/  old  !<(state-n vaz)
   =?  old  ?=(%0 -.old)  (state-0-to-1 old)
   =?  old  ?=(%1 -.old)  (state-1-to-2 old)
-  ?>       ?=(%2 -.old)
+  =?  old  ?=(%2 -.old)  (state-2-to-3 old)
+  ?>       ?=(%3 -.old)
   =.  state  old
   =.  cor  connect-to-more-peers
   =.  cor  (emit end-blacklist-cleanup-timer)
   =.  cor  schedule-blacklist-cleanup
   cor
+::
+++  state-2-to-3
+  |=  [%2 old=state-2]
+  :-  %3
+  ^-  state-3
+  :*  network.old
+      protocol-version.old
+      services.old
+      init-config
+      earth-peers.old
+      earth-addresses.old
+      earth-blacklist.old
+      next-blacklist-timer.old
+      pending-block-hash-reqs.old
+      pending-block-height-reqs.old
+      header-sync-req.old
+      tx-inv-broadcast-queue.old
+      tx-broadcast-cache.old
+      best-block.old
+      bh-index.old
+      best-filter-header.old
+      filter-headers.old
+      filter-cache.old
+      block-headers.old
+      block-cache.old
+      *^mempool
+  ==
 ::
 ++  state-1-to-2
   |=  [%1 old=state-1]

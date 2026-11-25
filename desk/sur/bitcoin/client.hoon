@@ -20,6 +20,7 @@
       blacklist-cleanup-interval=@dr
       filter-cache-range=@ud
       block-cache-range=@ud
+      mempool-max-txs=@ud
   ==
 ::
 +$  bitcoin-client-action
@@ -46,6 +47,9 @@
       [%block-by-hash p=block-by-hash:update]
       [%block-by-height p=block-by-height:update]
       [%transaction p=transaction:update]
+      [%mempool p=mempool:update]
+      [%mempool-by-wtxid p=mempool-by-wtxid:update]
+      [%mempool-by-script-hash p=mempool:update]
       [%peers p=peers:update]
       [%addresses p=addresses:update]
       [%blacklist p=blacklist:update]
@@ -136,6 +140,17 @@
         =^transaction
     ==
   ::
+  +$  mempool
+    $%  [%all =mempool]
+        [%put =wtxid =mempool-entry]
+        [%del =wtxid]
+    ==
+  ::
+  +$  mempool-by-wtxid
+    $%  [%put mempool-entry]
+        [%del ~]
+    ==
+  ::
   +$  peers
     $%  [%all peers=(map earth-address earth-peer-info)]
         [%put address=earth-address info=earth-peer-info]
@@ -211,6 +226,12 @@
       =confirmations
       =next-block-hash
       =chainwork
+  ==
+::
++$  mempool  (map wtxid mempool-entry)
++$  mempool-entry
+  $:  =time
+      =transaction
   ==
 ::
 --
