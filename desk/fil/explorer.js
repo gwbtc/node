@@ -15,8 +15,17 @@ let headerViewedFrame = null;
 let networkPanelFrame = null;
 const dirtyNetworkTabs = new Set();
 let syncStatusRevision = 0;
+let cometRefreshFeedbackTimer = null;
+let cometNameFeedbackTimer = null;
+let cometPan = null;
+let cometPanClickUntil = 0;
+let cometZoomAnimations = [];
 
 const explorerState = {
+  networkPage: 'urbit',
+  cometGraphScroll: null,
+  bitcoinHeaderScrollAnchor: null,
+  bitcoinHeaderAtStart: true,
   network: null,
   shipReconnecting: false,
   config: null,
@@ -35,6 +44,22 @@ const explorerState = {
   pendingFilterHeaderHeights: new Set(),
   filterHeaderHeightsInFlight: new Set(),
   peers: null,
+  cometSponsorshipGraph: null,
+  cometNyms: new Map(),
+  cometNameFormat: 'nym',
+  cometNameTogglePulse: 0,
+  cometGraphZoom: 'full',
+  cometSearchOpen: false,
+  cometSearchQuery: '',
+  cometSearchActiveIndex: 0,
+  cometSearchError: null,
+  observatoryOur: null,
+  selectedCometPatp: null,
+  cometScryError: null,
+  cometRefreshState: 'idle',
+  cometPeers: new Map(),
+  pendingCometPeers: new Set(),
+  cometPeerErrors: new Map(),
   addresses: null,
   blacklist: null,
   selectedTab: { type: 'peers' },
@@ -91,6 +116,8 @@ const searchHeaderPlaceholders = Array.from(
 addEventListener('DOMContentLoaded', async () => {
   our = document.documentElement.getAttribute('our');
   renderExplorer();
+  scryComets();
+  scryObservatoryOur();
   const hasValidNetwork = await scryNetwork();
   if (hasValidNetwork) connectToShip();
 });
@@ -98,7 +125,148 @@ addEventListener('DOMContentLoaded', async () => {
 function handleConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return;
   explorerState.config = config;
-  if (explorerState.selectedTab.type === 'config') renderExplorer();
+  if (explorerState.selectedTab.type === 'config') renderBitcoinExplorer();
+}
+
+async function scryObservatoryOur() {
+  try {
+    const response = await fetch(`${window.location.origin}/~/scry/observatory/our.json`);
+    if (!response.ok) {
+      throw new Error(`Observatory our scry failed with status ${response.status}`);
+    }
+    const data = await response.json();
+    if (!data || typeof data.patp !== 'string' || !Array.isArray(data.custody)) {
+      throw new Error('Expected Observatory identity and custody data');
+    }
+    explorerState.observatoryOur = data;
+    renderExplorer();
+  } catch (error) {
+    console.error('Unable to load Observatory identity:', error);
+  }
+}
+
+async function scryComets() {
+  if (explorerState.cometRefreshState === 'loading') return;
+  if (cometRefreshFeedbackTimer !== null) {
+    clearTimeout(cometRefreshFeedbackTimer);
+    cometRefreshFeedbackTimer = null;
+  }
+  explorerState.cometRefreshState = 'loading';
+  explorerState.cometScryError = null;
+  renderUrbitExplorer();
+  try {
+    const response = await fetch(`${window.location.origin}/~/scry/observatory/comets.json`);
+    if (!response.ok) {
+      throw new Error(`Comets scry failed with status ${response.status}`);
+    }
+
+    explorerState.cometSponsorshipGraph = buildCometSponsorshipGraph(await response.json());
+    explorerState.cometNyms = indexCometNyms(explorerState.cometSponsorshipGraph);
+    const ownPatp = explorerState.observatoryOur?.patp ?? our;
+    const selectable = explorerState.cometSponsorshipGraph.flatMap((comet) =>
+      comet.patp === ownPatp ? comet.sponsees : [comet]);
+    explorerState.selectedCometPatp = selectable[0]?.patp ?? null;
+    explorerState.cometScryError = null;
+    scryCometPeer(explorerState.selectedCometPatp);
+    explorerState.cometRefreshState = 'success';
+    cometRefreshFeedbackTimer = setTimeout(() => {
+      cometRefreshFeedbackTimer = null;
+      explorerState.cometRefreshState = 'idle';
+      renderUrbitExplorer();
+    }, 360);
+  } catch (error) {
+    explorerState.cometRefreshState = 'idle';
+    explorerState.cometScryError = 'Unable to load comets from Observatory.';
+    console.error('Unable to load Observatory comets:', error);
+  }
+  renderUrbitExplorer();
+}
+
+async function scryCometPeer(patp) {
+  if (!patp || explorerState.cometPeers.has(patp) || explorerState.pendingCometPeers.has(patp)) return;
+  explorerState.pendingCometPeers.add(patp);
+  explorerState.cometPeerErrors.delete(patp);
+  try {
+    const response = await fetch(`${window.location.origin}/~/scry/observatory/peer/${encodeURIComponent(patp)}.json`);
+    // The vane/agent has no known legacy peer record for this identity.
+    if (response.status === 404) {
+      explorerState.cometPeers.set(patp, null);
+    } else {
+      if (!response.ok) throw new Error(`Peer scry failed with status ${response.status}`);
+      const peer = await response.json();
+      if (peer !== null && (typeof peer !== 'object' || Array.isArray(peer))) {
+        throw new Error('Expected Observatory peer data');
+      }
+      explorerState.cometPeers.set(patp, peer);
+    }
+  } catch (error) {
+    explorerState.cometPeerErrors.set(patp, 'Unable to load networking data.');
+    console.error(`Unable to load Observatory peer ${patp}:`, error);
+  } finally {
+    explorerState.pendingCometPeers.delete(patp);
+    // An older response may populate its cache, but never replaces the
+    // details belonging to the comet the user has since selected.
+    if (explorerState.selectedCometPatp === patp) renderUrbitExplorer();
+  }
+}
+
+// A forest of { patp, nym, verified, sponsees: [...] } nodes, including sponsors
+// mentioned only as parents.  Index first so input order does not matter.
+function buildCometSponsorshipGraph(comets) {
+  if (!Array.isArray(comets)) throw new Error('Expected an Observatory comets array');
+
+  const nodes = new Map();
+  const parents = new Map();
+  function getNode(comet) {
+    if (!comet || typeof comet.patp !== 'string' || !comet.patp) {
+      throw new Error('Expected a comet with a patp');
+    }
+    if (!nodes.has(comet.patp)) {
+      nodes.set(comet.patp, {
+        patp: comet.patp, nym: comet.nym || '', verified: comet.verified === true, sponsees: []
+      });
+    } else {
+      const node = nodes.get(comet.patp);
+      if (comet.nym) node.nym = comet.nym;
+      // A parent reference or trusted duplicate must not undo verification.
+      node.verified ||= comet.verified === true;
+    }
+    return nodes.get(comet.patp);
+  }
+
+  for (const comet of comets) {
+    const node = getNode(comet);
+    parents.delete(node.patp);
+    if (comet.sponsor) {
+      const sponsor = getNode(comet.sponsor);
+      if (sponsor.patp !== node.patp) parents.set(node.patp, sponsor.patp);
+    }
+  }
+
+  // Break a cyclic sponsorship edge before nesting, preserving every
+  // identity while ensuring the graph can be traversed and serialized.
+  const complete = new Set();
+  for (const patp of nodes.keys()) {
+    const path = new Set();
+    let current = patp;
+    while (current !== undefined && !complete.has(current)) {
+      if (path.has(current)) {
+        parents.delete(current);
+        break;
+      }
+      path.add(current);
+      current = parents.get(current);
+    }
+    for (const visited of path) complete.add(visited);
+  }
+
+  const roots = [];
+  for (const [patp, node] of nodes) {
+    const sponsor = parents.get(patp);
+    if (sponsor === undefined) roots.push(node);
+    else nodes.get(sponsor).sponsees.push(node);
+  }
+  return roots;
 }
 
 async function scryNetwork() {
@@ -112,7 +280,7 @@ async function scryNetwork() {
     if (network !== 'mainnet' && network !== 'regtest') return false;
 
     explorerState.network = network;
-    renderExplorer();
+    renderBitcoinExplorer();
     return true;
   } catch {
     return false;
@@ -132,13 +300,13 @@ async function connectToShip() {
   eventSource.addEventListener('error', () => {
     if (eventSource.readyState !== EventSource.CONNECTING || explorerState.shipReconnecting) return;
     explorerState.shipReconnecting = true;
-    renderExplorer();
+    renderBitcoinExplorer();
   });
   eventSource.addEventListener('open', () => {
     refreshIsSynced();
     if (!explorerState.shipReconnecting) return;
     explorerState.shipReconnecting = false;
-    renderExplorer();
+    renderBitcoinExplorer();
   });
   updateBestFilterHeaderPolling();
 }
@@ -212,15 +380,18 @@ function cachePeer(address, info) {
 }
 
 function updateStatusModule() {
+  if (explorerState.networkPage !== 'bitcoin') return;
   const status = document.querySelector('[data-render-key="status-module"]');
   if (status) reconcileNode(status, StatusModule());
 }
 
 function scheduleNetworkPanelRender(tabs) {
+  if (explorerState.networkPage !== 'bitcoin') return;
   for (const tab of tabs) dirtyNetworkTabs.add(tab);
   if (networkPanelFrame !== null) return;
   networkPanelFrame = requestAnimationFrame(() => {
     networkPanelFrame = null;
+    if (explorerState.networkPage !== 'bitcoin') return;
     const tab = explorerState.selectedTab.type;
     const needsRender = dirtyNetworkTabs.has(tab);
     dirtyNetworkTabs.clear();
@@ -362,7 +533,7 @@ function handleIsSynced(isSynced) {
   }
 
   updateBestFilterHeaderPolling();
-  if (syncStatusChanged) renderExplorer();
+  if (syncStatusChanged) renderBitcoinExplorer();
   else updateStatusModule();
 }
 
@@ -500,7 +671,7 @@ async function pollBestFilterHeader() {
 
     explorerState.bestFilterHeader = { height, hash };
     requestPendingFilterHeaders();
-    renderExplorer();
+    renderBitcoinExplorer();
   } catch {
     // A later poll will retry until syncing is complete and both tips match.
   } finally {
@@ -511,7 +682,7 @@ async function pollBestFilterHeader() {
 
 function headerRowIsAtStart() {
   const row = document.querySelector('.block-header-row');
-  return !row || row.scrollLeft <= 1;
+  return row ? row.scrollLeft <= 1 : explorerState.bitcoinHeaderAtStart;
 }
 
 function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
@@ -562,7 +733,7 @@ function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
       requireVisibleTip ? null : captureHeaderScrollAnchor()
     );
   } else {
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 
   const mayBeReorg = previousBestBlock &&
@@ -620,7 +791,7 @@ function handleBlockHeader(headerJson) {
     const pendingSearch = explorerState.pendingHeaderSearch;
     explorerState.pendingHeaderSearch = null;
     explorerState.headerSearchError = 'Unknown block hash';
-    renderExplorer(pendingSearch?.scrollAnchor ?? null);
+    renderBitcoinExplorer(pendingSearch?.scrollAnchor ?? null);
     return;
   }
 
@@ -648,7 +819,7 @@ function handleBlockHeader(headerJson) {
     return;
   }
 
-  if (headerWindowHasHeight(height)) renderExplorer();
+  if (headerWindowHasHeight(height)) renderBitcoinExplorer();
 }
 
 async function scryBlockHeader(path) {
@@ -676,7 +847,7 @@ function handleHeaderScryError(type, value) {
 
   explorerState.pendingHeaderSearch = null;
   explorerState.headerSearchError = 'Unable to load block header';
-  renderExplorer(pendingSearch.scrollAnchor ?? null);
+  renderBitcoinExplorer(pendingSearch.scrollAnchor ?? null);
 }
 
 async function scryBlockHeaderByHeight(height) {
@@ -774,7 +945,7 @@ function setHeaderWindow(
     headerWindow.lowestHeight,
     headerWindow.highestHeight
   );
-  renderExplorer(scrollAnchor);
+  renderBitcoinExplorer(scrollAnchor);
 }
 
 function headerWindowHasHeight(height) {
@@ -888,7 +1059,7 @@ function handleHeaderSearch(event) {
     value,
     scrollAnchor: captureHeaderScrollAnchor()
   };
-  renderExplorer(null);
+  renderBitcoinExplorer(null);
 
   if (type === 'height') {
     requestHeaderRange(value, value);
@@ -924,7 +1095,7 @@ function handleBlock(blockJson) {
   explorerState.pendingBlocks.delete(blockInfo['block-hash']);
 
   if (getSelectedBlock()?.hash === blockInfo['block-hash']) {
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -936,7 +1107,7 @@ function getSelectedBlock(state = explorerState) {
 
 function selectBlock(header) {
   setSelectedBlock(header);
-  renderExplorer();
+  renderBitcoinExplorer();
 }
 
 function setSelectedBlock(header) {
@@ -1041,6 +1212,7 @@ function navigateHeaderWindow(direction, row) {
 }
 
 function scheduleViewedHeaderUpdate() {
+  if (explorerState.networkPage !== 'bitcoin') return;
   if (headerViewedFrame !== null) return;
   headerViewedFrame = requestAnimationFrame(() => {
     headerViewedFrame = null;
@@ -1049,6 +1221,7 @@ function scheduleViewedHeaderUpdate() {
 }
 
 function updateViewedHeaderHeight() {
+  if (explorerState.networkPage !== 'bitcoin') return;
   const row = document.querySelector('.block-header-row');
   if (!row || row.clientWidth === 0) return;
   const bounds = row.getBoundingClientRect();
@@ -1134,7 +1307,7 @@ function selectBestBlock() {
       value: bestBlock.height,
       scrollAnchor: captureHeaderScrollAnchor()
     };
-    renderExplorer(null);
+    renderBitcoinExplorer(null);
     requestHeaderRange(bestBlock.height, bestBlock.height);
     return;
   }
@@ -1142,7 +1315,7 @@ function selectBestBlock() {
   setSelectedBlock(header);
 
   if (explorerState.headerWindow?.highestHeight === bestBlock.height) {
-    renderExplorer(null);
+    renderBitcoinExplorer(null);
     scrollHeaderRowToStart();
   } else {
     centerHeaderWindow(bestBlock.height);
@@ -1229,7 +1402,7 @@ async function disconnectPeer(peer) {
       : new Date(ban.expiration).getTime() - Date.now();
     if (expiration !== null && (!Number.isSafeInteger(expiration) || expiration <= 0)) {
       ban.error = 'Invalid time.';
-      renderExplorer();
+      renderBitcoinExplorer();
       return;
     }
     action = 'ban-peer';
@@ -1242,7 +1415,7 @@ async function disconnectPeer(peer) {
   }
 
   explorerState.pendingPeerDisconnects.add(peer.key);
-  renderExplorer();
+  renderBitcoinExplorer();
 
   try {
     const response = await sendActions([
@@ -1255,7 +1428,7 @@ async function disconnectPeer(peer) {
     console.error(error);
     explorerState.pendingPeerDisconnects.delete(peer.key);
     if (isBanning) ban.error = 'Unable to ban peer. Please try again.';
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -1276,7 +1449,18 @@ function makeChannelDelete() {
   };
 }
 
+// Background Bitcoin scries/subscriptions keep caches current without
+// rebuilding the Urbit page.  Observatory updates follow the same rule.
+function renderBitcoinExplorer(...args) {
+  if (explorerState.networkPage === 'bitcoin') renderExplorer(...args);
+}
+
+function renderUrbitExplorer(...args) {
+  if (explorerState.networkPage === 'urbit') renderExplorer(...args);
+}
+
 function renderExplorer(scrollAnchor = captureHeaderScrollAnchor()) {
+  const hadCometGraph = Boolean(document.querySelector('.comet-network'));
   const nextRoot = element('div', {
     key: 'explorer-root',
     attributes: { id: 'explorer-root' }
@@ -1290,6 +1474,19 @@ function renderExplorer(scrollAnchor = captureHeaderScrollAnchor()) {
   }
 
   restoreHeaderScrollAnchor(scrollAnchor);
+  // Start near the default selection, but preserve the user's pan position
+  // on subsequent selections and asynchronous peer-data updates.
+  if (!hadCometGraph) {
+    const viewport = document.querySelector('.comet-network');
+    const selected = viewport?.querySelector('.comet-network__node--selected');
+    if (viewport && explorerState.cometGraphScroll) {
+      viewport.scrollLeft = explorerState.cometGraphScroll.left;
+      viewport.scrollTop = explorerState.cometGraphScroll.top;
+    } else if (selected) {
+      viewport.scrollLeft = selected.offsetLeft - viewport.clientWidth / 2;
+      viewport.scrollTop = selected.offsetTop - viewport.clientHeight / 2;
+    }
+  }
 }
 
 const renderEventListeners = Symbol('renderEventListeners');
@@ -1383,9 +1580,17 @@ function reconcileEventListeners(currentElement, nextElement) {
 }
 
 function reconcileChildren(currentElement, nextElement) {
+  const nextChildren = Array.from(nextElement.childNodes);
+  // Prune expired keyed children before positioning the survivors.
+  if (nextChildren.every((child) => renderKey(child) !== null) &&
+      Array.from(currentElement.childNodes).every((child) => renderKey(child) !== null)) {
+    const nextKeys = new Set(nextChildren.map(renderKey));
+    for (const child of Array.from(currentElement.childNodes)) {
+      if (!nextKeys.has(renderKey(child))) child.remove();
+    }
+  }
   const currentChildren = Array.from(currentElement.childNodes);
   const usedChildren = new Set();
-  const nextChildren = Array.from(nextElement.childNodes);
 
   nextChildren.forEach((nextChild, index) => {
     const nextKey = renderKey(nextChild);
@@ -1448,6 +1653,7 @@ function reconcileNode(currentNode, nextNode) {
 }
 
 function updateFilterHeaderLine(height) {
+  if (explorerState.networkPage !== 'bitcoin') return;
   const card = document.querySelector(
     `.block-header-card[data-block-height="${height}"]`
   );
@@ -1900,7 +2106,7 @@ function changeTransactionPage(page, pageCount) {
   explorerState.blockTransactionPages.set(
     block.hash, Math.max(0, Math.min(page, pageCount - 1))
   );
-  renderExplorer();
+  renderBitcoinExplorer();
 }
 
 function TransactionPaginationButton(key, label, text, disabled, onClick) {
@@ -2217,7 +2423,7 @@ function BanControls(peer, actionButton, {
     listen(input, 'change', (event) => {
       onChange(event.currentTarget.checked);
       draft.error = null;
-      renderExplorer();
+      renderBitcoinExplorer();
     });
     return element('label', {
       key: `${formKey}:${name}`,
@@ -2304,7 +2510,7 @@ function PeerCard(peer) {
   listen(settingsButton, 'click', () => {
     if (explorerState.peerSettingsOpen.has(key)) explorerState.peerSettingsOpen.delete(key);
     else explorerState.peerSettingsOpen.add(key);
-    renderExplorer();
+    renderBitcoinExplorer();
   });
   const disconnectButton = element('button', {
     key: `${peerRenderKey}:disconnect`,
@@ -2433,7 +2639,7 @@ async function connectAddress(entry) {
       explorerState.peers?.has(entry.key)) return;
 
   explorerState.pendingPeerConnects.add(entry.key);
-  renderExplorer();
+  renderBitcoinExplorer();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('connect-peer', earthAddressJson(entry.address))
@@ -2445,7 +2651,7 @@ async function connectAddress(entry) {
     console.error(error);
   } finally {
     explorerState.pendingPeerConnects.delete(entry.key);
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -2462,7 +2668,7 @@ async function removeAddress(entry) {
       : new Date(ban.expiration).getTime() - Date.now();
     if (expiration !== null && (!Number.isSafeInteger(expiration) || expiration <= 0)) {
       ban.error = 'Invalid time.';
-      renderExplorer();
+      renderBitcoinExplorer();
       return;
     }
     action = 'ban-peer';
@@ -2470,7 +2676,7 @@ async function removeAddress(entry) {
   }
 
   explorerState.pendingAddressRemovals.add(entry.key);
-  renderExplorer();
+  renderBitcoinExplorer();
   try {
     const response = await sendActions([makeBitcoinClientAction(action, payload)]);
     if (!response.ok) {
@@ -2481,7 +2687,7 @@ async function removeAddress(entry) {
     if (isBanning) ban.error = 'Unable to ban address. Please try again.';
   } finally {
     explorerState.pendingAddressRemovals.delete(entry.key);
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -2504,7 +2710,7 @@ function AddressCard(entry, peer = null) {
   listen(settingsButton, 'click', () => {
     if (explorerState.addressSettingsOpen.has(key)) explorerState.addressSettingsOpen.delete(key);
     else explorerState.addressSettingsOpen.add(key);
-    renderExplorer();
+    renderBitcoinExplorer();
   });
   const isConnecting = explorerState.pendingPeerConnects.has(key);
   const connectButton = element('button', {
@@ -2568,7 +2774,7 @@ function AddressCard(entry, peer = null) {
 async function unbanPeer(entry) {
   if (explorerState.pendingPeerUnbans.has(entry.key)) return;
   explorerState.pendingPeerUnbans.add(entry.key);
-  renderExplorer();
+  renderBitcoinExplorer();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('unban-peer', earthAddressJson(entry.address))
@@ -2579,7 +2785,7 @@ async function unbanPeer(entry) {
   } catch (error) {
     console.error(error);
     explorerState.pendingPeerUnbans.delete(entry.key);
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -2609,7 +2815,7 @@ function BlacklistCard(entry) {
   listen(settingsButton, 'click', () => {
     if (explorerState.blacklistSettingsOpen.has(key)) explorerState.blacklistSettingsOpen.delete(key);
     else explorerState.blacklistSettingsOpen.add(key);
-    renderExplorer();
+    renderBitcoinExplorer();
   });
   const duration = info.expiration === null || info.expiration === undefined
     ? 'Permanent'
@@ -2643,7 +2849,7 @@ function BlacklistCard(entry) {
 function selectPeerPanelTab(tab, focus = false) {
   if (explorerState.selectedTab.type === tab) return;
   explorerState.selectedTab = { type: tab };
-  renderExplorer();
+  renderBitcoinExplorer();
   if (focus) {
     requestAnimationFrame(() => {
       document.getElementById(`peers-panel-tab-${tab}`)?.focus();
@@ -2713,7 +2919,7 @@ function changePeerPanelPage(tab, page, pageCount) {
     0,
     Math.min(page, pageCount - 1)
   );
-  renderExplorer();
+  renderBitcoinExplorer();
 }
 
 function peerPageStateKey(tab) {
@@ -2822,19 +3028,19 @@ async function submitPeerConnect() {
     address.port = Number(port);
   } catch (error) {
     explorerState.peerConnectError = error.message;
-    renderExplorer();
+    renderBitcoinExplorer();
     return;
   }
   const key = peerKey(address);
   if (explorerState.peers?.has(key) || explorerState.pendingPeerConnects.has(key)) {
     explorerState.peerConnectError = 'Already connected or connecting to this address.';
-    renderExplorer();
+    renderBitcoinExplorer();
     return;
   }
 
   explorerState.peerConnectPending = true;
   explorerState.pendingPeerConnects.add(key);
-  renderExplorer();
+  renderBitcoinExplorer();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('connect-peer', address)
@@ -2845,7 +3051,7 @@ async function submitPeerConnect() {
   } finally {
     explorerState.peerConnectPending = false;
     explorerState.pendingPeerConnects.delete(key);
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -3060,7 +3266,7 @@ function closeBlockTab(hash) {
   } else {
     explorerState.selectedTab = { type: 'config' };
   }
-  renderExplorer();
+  renderBitcoinExplorer();
   document.getElementById(
     nextHash ? `block-tab-${nextHash}` : 'peers-panel-tab-config'
   )?.focus();
@@ -3140,14 +3346,14 @@ async function saveConfig() {
     } else {
       if (!/^[0-9]+$/.test(input) || !Number.isSafeInteger(Number(input))) {
         explorerState.configSaveError = 'Targets and cache ranges must be non-negative whole numbers within the supported range.';
-        renderExplorer();
+        renderBitcoinExplorer();
         return;
       }
       values[name] = Number(input);
     }
   }
   explorerState.configSaving = true;
-  renderExplorer();
+  renderBitcoinExplorer();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('configure', configActionFields.map((name) => ({ [name]: values[name] })))
@@ -3158,7 +3364,7 @@ async function saveConfig() {
     explorerState.configSaveError = error.message;
   } finally {
     explorerState.configSaving = false;
-    renderExplorer();
+    renderBitcoinExplorer();
   }
 }
 
@@ -3176,7 +3382,7 @@ function ConfigPanel(state) {
     button('Cancel', () => {
       explorerState.configDraft = null;
       explorerState.configSaveError = null;
-      renderExplorer();
+      renderBitcoinExplorer();
     }),
     button(state.configSaving ? 'Saving…' : 'Save', null, 'submit')
   ] : [button('Edit', () => {
@@ -3184,7 +3390,7 @@ function ConfigPanel(state) {
       name, name === 'verb' ? state.config.verb === true : String(state.config[name])
     ]));
     explorerState.configSaveError = null;
-    renderExplorer();
+    renderBitcoinExplorer();
   })];
   const form = element('form', { key: 'config-panel:form' }, [
     state.config && element('div', {
@@ -3223,7 +3429,7 @@ function ConfigPanel(state) {
             });
             if (input && name === 'verb') listen(input, 'click', () => {
               explorerState.configDraft.verb = !explorerState.configDraft.verb;
-              renderExplorer();
+              renderBitcoinExplorer();
             });
             else if (input) listen(input, 'input', (event) => {
               explorerState.configDraft[name] = event.currentTarget.value;
@@ -3250,15 +3456,1040 @@ function ConfigPanel(state) {
   }, [form]);
 }
 
-function ExplorerApp(state) {
+function selectComet(patp, { center = false } = {}) {
+  const zoomIn = explorerState.cometGraphZoom === 'overview';
+  const transitionFrame = zoomIn || center ? captureCometZoomFrame() : null;
+  explorerState.selectedCometPatp = patp;
+  if (zoomIn) {
+    stopCometPan();
+    explorerState.cometGraphZoom = 'full';
+  }
+  scryCometPeer(patp);
+  renderUrbitExplorer();
+  if (zoomIn || center) {
+    const viewport = document.querySelector('.comet-network');
+    const selected = viewport?.querySelector('.comet-network__node--selected');
+    if (selected) {
+      viewport.scrollLeft = selected.offsetLeft - viewport.clientWidth / 2;
+      viewport.scrollTop = selected.offsetTop - viewport.clientHeight / 2;
+    }
+  }
+  // Animate search centering with the same frame transition as zooming, so
+  // moving to a peer and opening its full view happen in one smooth motion.
+  if (zoomIn || center) animateCometZoom(transitionFrame);
+}
+
+function truncateCometPatp(patp) {
+  const words = patp.replace(/^~/, '').split(/-+/);
+  return words.length > 1 ? `~${words[0]}_${words[words.length - 1]}` : patp;
+}
+
+function formatCometNym(nym, verified = false) {
+  if (!nym) return '';
+  return `${verified ? '.' : '..'}${nym.replace(/^\.+/, '')}`;
+}
+
+function truncateCometNym(nym) {
+  const words = nym.replace(/^\.+/, '').split('.').filter(Boolean);
+  const prefix = nym.startsWith('..') ? '..' : '.';
+  return words.length > 1 ? `${prefix}${words[0]}...${words[words.length - 1]}` : nym;
+}
+
+function indexCometNyms(roots) {
+  const nyms = new Map();
+  const pending = [...roots];
+  while (pending.length) {
+    const comet = pending.pop();
+    if (comet.nym) nyms.set(comet.patp, formatCometNym(comet.nym, comet.verified));
+    pending.push(...comet.sponsees);
+  }
+  return nyms;
+}
+
+// Keep identity/cache keys as patps; only presentation follows this mode.
+// Fall back to the patp until a nym is supplied by /our or /comets.
+function formatCometName(patp, state, truncated = false) {
+  if (!patp) return '';
+  const nym = (state.observatoryOur?.patp === patp
+    ? formatCometNym(state.observatoryOur.nym, state.observatoryOur.verified) : '') || state.cometNyms.get(patp);
+  if (state.cometNameFormat === 'nym' && nym) return truncated ? truncateCometNym(nym) : nym;
+  return truncated ? truncateCometPatp(patp) : patp;
+}
+
+function toggleCometNameFormat() {
+  explorerState.cometNameFormat = explorerState.cometNameFormat === 'nym' ? 'patp' : 'nym';
+  explorerState.cometNameTogglePulse++;
+  if (cometNameFeedbackTimer !== null) clearTimeout(cometNameFeedbackTimer);
+  renderUrbitExplorer();
+  cometNameFeedbackTimer = setTimeout(() => {
+    cometNameFeedbackTimer = null;
+    explorerState.cometNameTogglePulse = 0;
+    renderUrbitExplorer();
+  }, 360);
+}
+
+// Cache geometry by graph identity: selecting a node or receiving peer
+// data should neither recompute the layout nor move the graph beneath it.
+const cometGraphLayouts = new WeakMap();
+const cometGraphOverviewLayouts = new WeakMap();
+const cometGraphDrags = new WeakMap();
+const cometGraphTaps = new WeakMap();
+const cometGraphOuterMargin = 128;
+const cometOverviewScale = 0.42;
+
+function stopCometPan() {
+  const pan = cometPan;
+  cometPan = null;
+  if (!pan) return;
+  if (pan.frame !== null) cancelAnimationFrame(pan.frame);
+  cometPanClickUntil = performance.now() + 180;
+  if (pan.pointerId !== null && pan.owner.hasPointerCapture(pan.pointerId)) {
+    pan.owner.releasePointerCapture(pan.pointerId);
+  }
+}
+
+function startCometPan(dx, dy, owner, pointerId = null) {
+  stopCometPan();
+  const viewport = document.querySelector('.comet-network');
+  if (!viewport || explorerState.networkPage !== 'urbit') return;
+  const pan = { dx, dy, owner, pointerId, frame: null, last: performance.now() };
+  cometPan = pan;
+  const step = (now) => {
+    if (cometPan !== pan) return;
+    const graph = document.querySelector('.comet-network');
+    if (!graph || document.hidden || explorerState.networkPage !== 'urbit') {
+      stopCometPan();
+      return;
+    }
+    const distance = Math.min(40, Math.max(0, now - pan.last)) * 0.42;
+    pan.last = now;
+    graph.scrollLeft += dx * distance;
+    graph.scrollTop += dy * distance;
+    pan.frame = requestAnimationFrame(step);
+  };
+  pan.frame = requestAnimationFrame(step);
+}
+
+addEventListener('blur', stopCometPan);
+addEventListener('pagehide', stopCometPan);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopCometPan();
+});
+
+function CometPanButton(direction, symbol, dx, dy, disabled) {
+  const button = element('button', {
+    key: `comet-graph:pan:${direction}`,
+    className: `comet-graph-panel__button comet-graph-pan comet-graph-pan--${direction}`,
+    text: symbol,
+    attributes: {
+      type: 'button', 'aria-label': `Pan graph ${direction}`, title: `Pan ${direction}`,
+      ...(disabled ? { disabled: '' } : {})
+    }
+  });
+  listen(button, 'pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    startCometPan(dx, dy, event.currentTarget, event.pointerId);
+    if (cometPan) event.currentTarget.setPointerCapture(event.pointerId);
+  });
+  const stop = (event) => {
+    if (cometPan?.owner === event.currentTarget) stopCometPan();
+  };
+  listen(button, 'pointerup', stop);
+  listen(button, 'pointercancel', stop);
+  listen(button, 'lostpointercapture', stop);
+  listen(button, 'blur', stop);
+  listen(button, 'contextmenu', (event) => event.preventDefault());
+  listen(button, 'keydown', (event) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!event.repeat) startCometPan(dx, dy, event.currentTarget);
+  });
+  listen(button, 'keyup', (event) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    stop(event);
+  });
+  // Assistive-technology activation may produce a click without a press.
+  listen(button, 'click', (event) => {
+    if (event.detail !== 0 || performance.now() < cometPanClickUntil || cometPan) return;
+    startCometPan(dx, dy, event.currentTarget);
+    const pan = cometPan;
+    setTimeout(() => {
+      if (cometPan === pan) stopCometPan();
+    }, 120);
+  });
+  return button;
+}
+
+function captureCometZoomFrame() {
+  const viewport = document.querySelector('.comet-network');
+  const svg = viewport?.querySelector('.comet-network__lines');
+  if (!svg || typeof svg.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  const transform = getComputedStyle(svg).transform;
+  const matrix = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
+  const nodes = new Map();
+  for (const node of viewport.querySelectorAll('.comet-network__node')) {
+    const circle = node.querySelector('.comet-network__circle').getBoundingClientRect();
+    nodes.set(node.getAttribute('data-render-key'), {
+      x: (circle.left + circle.right) / 2, y: (circle.top + circle.bottom) / 2,
+      width: circle.width, height: circle.height,
+      named: Boolean(node.querySelector('.comet-network__name'))
+    });
+  }
+  return {
+    nodes, scale: explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1,
+    matrix, left: viewport.scrollLeft, top: viewport.scrollTop, bounds: viewport.getBoundingClientRect()
+  };
+}
+
+function animateCometZoom(before) {
+  for (const animation of cometZoomAnimations) animation.cancel();
+  cometZoomAnimations = [];
+  const viewport = document.querySelector('.comet-network');
+  const svg = viewport?.querySelector('.comet-network__lines');
+  if (!before || !svg || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const options = { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
+  const animations = [];
+  const scale = explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
+  const ratio = before.scale / scale;
+  const bounds = viewport.getBoundingClientRect();
+  // Invert the new layout and scroll position back to the previous view.
+  // Include an interrupted animation's matrix so rapid toggles stay smooth.
+  const x = before.matrix.a * cometGraphOuterMargin * (1 - ratio) + before.matrix.e +
+    viewport.scrollLeft - before.left + before.bounds.left - bounds.left;
+  const y = before.matrix.d * cometGraphOuterMargin * (1 - ratio) + before.matrix.f +
+    viewport.scrollTop - before.top + before.bounds.top - bounds.top;
+  animations.push(svg.animate([
+    { transform: `translate(${x}px, ${y}px) scale(${before.matrix.a * ratio}, ${before.matrix.d * ratio})` },
+    { transform: 'translate(0px, 0px) scale(1, 1)' }
+  ], options));
+  for (const node of viewport.querySelectorAll('.comet-network__node')) {
+    const old = before.nodes.get(node.getAttribute('data-render-key'));
+    if (!old) continue;
+    const circle = node.querySelector('.comet-network__circle');
+    const rect = circle.getBoundingClientRect();
+    animations.push(node.animate([
+      { translate: `${old.x - (rect.left + rect.right) / 2}px ${old.y - (rect.top + rect.bottom) / 2}px` },
+      { translate: '0px 0px' }
+    ], options));
+    animations.push(circle.animate([
+      { width: `${old.width}px`, height: `${old.height}px` },
+      { width: `${rect.width}px`, height: `${rect.height}px` }
+    ], options));
+    const label = node.querySelector('.comet-network__name');
+    if (label && !old.named) animations.push(label.animate([{ opacity: 0 }, { opacity: 1 }], options));
+  }
+  cometZoomAnimations = animations;
+  Promise.all(animations.map((animation) => animation.finished.catch(() => {}))).then(() => {
+    if (cometZoomAnimations === animations) cometZoomAnimations = [];
+  });
+}
+
+function toggleCometGraphZoom() {
+  stopCometPan();
+  const zoomFrame = captureCometZoomFrame();
+  const viewport = document.querySelector('.comet-network');
+  const oldScale = explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
+  const center = viewport ? {
+    x: cometGraphOuterMargin + (viewport.scrollLeft + viewport.clientWidth / 2 - cometGraphOuterMargin) / oldScale,
+    y: cometGraphOuterMargin + (viewport.scrollTop + viewport.clientHeight / 2 - cometGraphOuterMargin) / oldScale
+  } : null;
+  explorerState.cometGraphZoom = explorerState.cometGraphZoom === 'full' ? 'overview' : 'full';
+  renderUrbitExplorer();
+  const updated = document.querySelector('.comet-network');
+  if (center && updated) {
+    const scale = explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
+    updated.scrollLeft = cometGraphOuterMargin + (center.x - cometGraphOuterMargin) * scale - updated.clientWidth / 2;
+    updated.scrollTop = cometGraphOuterMargin + (center.y - cometGraphOuterMargin) * scale - updated.clientHeight / 2;
+  }
+  animateCometZoom(zoomFrame);
+}
+
+// Project the existing layout instead of repacking: every relative node
+// position stays the same, with only distances compressed in overview.
+function cometGraphViewLayout(roots, zoom) {
+  const full = layoutCometGraph(roots);
+  if (zoom !== 'overview') return full;
+  if (cometGraphOverviewLayouts.has(full)) return cometGraphOverviewLayouts.get(full);
+  const project = (value) => cometGraphOuterMargin + (value - cometGraphOuterMargin) * cometOverviewScale;
+  const nodes = full.nodes.map((node) => ({ ...node, x: project(node.x), y: project(node.y) }));
+  const byPatp = new Map(nodes.map((node) => [node.comet.patp, node]));
+  const edges = full.edges.map((edge) => {
+    const source = byPatp.get(edge.source.comet.patp);
+    const target = byPatp.get(edge.target.comet.patp);
+    return { source, target, path: cometConnectionPath(source, target, cometOverviewScale) };
+  });
+  const overview = {
+    nodes, edges,
+    width: Math.max(800, (full.width - cometGraphOuterMargin * 2) * cometOverviewScale + cometGraphOuterMargin * 2),
+    height: Math.max(480, (full.height - cometGraphOuterMargin * 2) * cometOverviewScale + cometGraphOuterMargin * 2)
+  };
+  cometGraphOverviewLayouts.set(full, overview);
+  return overview;
+}
+
+// Stable noise gives clusters and curves an organic shape without moving
+// them on every selection, refresh, or peer-data response.
+function cometLayoutNoise(key) {
+  let hash = 2166136261;
+  for (let index = 0; index < key.length; index++) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 16777619);
+  }
+  return (hash >>> 0) / 4294967296;
+}
+
+function cometClusterPoints(count, seed, reserveSponsor) {
+  const points = [];
+  const buckets = new Map();
+  const rotation = cometLayoutNoise(seed) * 2 * Math.PI;
+  // Scatter through the interior on a perturbed golden-angle spiral.
+  // Reject close neighbors to leave readable label space, without a grid.
+  for (let index = 0; points.length < count; index++) {
+    const key = `${seed}:${index}`;
+    const angle = rotation + index * 2.399963229728653 + (cometLayoutNoise(`${key}:angle`) - 0.5) * 0.7;
+    const radius = Math.sqrt(index) * (0.72 + cometLayoutNoise(`${key}:radius`) * 0.15);
+    const x = Math.cos(angle) * radius * 120;
+    const y = Math.sin(angle) * radius * 80;
+    if (reserveSponsor && Math.abs(x) < 136 && Math.abs(y) < 88) continue;
+    const bx = Math.floor(x / 128), by = Math.floor(y / 70);
+    let crowded = false;
+    for (let cx = bx - 1; cx <= bx + 1 && !crowded; cx++) {
+      for (let cy = by - 1; cy <= by + 1 && !crowded; cy++) {
+        crowded = (buckets.get(`${cx}:${cy}`) ?? []).some((other) =>
+          Math.abs(x - other.x) < 128 && Math.abs(y - other.y) < 70
+        );
+      }
+    }
+    if (crowded) continue;
+    const point = { x, y };
+    points.push(point);
+    const bucket = `${bx}:${by}`;
+    if (!buckets.has(bucket)) buckets.set(bucket, []);
+    buckets.get(bucket).push(point);
+  }
+  return points;
+}
+
+function cometConnectionPath(source, target, scale = 1) {
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  const key = `${source.comet.patp}:${target.comet.patp}`;
+  const bend = Math.min(70 * scale, distance * 0.3);
+  const first = (cometLayoutNoise(`${key}:first`) - 0.5) * bend * 2;
+  const second = (cometLayoutNoise(`${key}:second`) - 0.5) * bend * 2;
+  const fraction = 0.2 + cometLayoutNoise(`${key}:fraction`) * 0.2;
+  const c1x = source.x + dx * fraction - dy / distance * first;
+  const c1y = source.y + dy * fraction + dx / distance * first;
+  const c2x = target.x - dx * 0.25 - dy / distance * second;
+  const c2y = target.y - dy * 0.25 + dx / distance * second;
+  return `M ${source.x} ${source.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${target.x} ${target.y}`;
+}
+
+function layoutCometGraph(roots) {
+  if (cometGraphLayouts.has(roots)) return cometGraphLayouts.get(roots);
+  const nodes = [];
+  const edges = [];
+  const clusters = [];
+  for (const root of roots) {
+    const queue = [{ comet: root, x: 0, y: 0, topLevel: true }];
+    for (let index = 0; index < queue.length; index++) {
+      const sponsor = queue[index];
+      const children = [...sponsor.comet.sponsees].sort((a, b) =>
+        cometLayoutNoise(a.patp) - cometLayoutNoise(b.patp)
+      );
+      const leaves = children.filter((comet) => !comet.sponsees.length);
+      // Every sponsor anchors its own cluster.  Nested sponsors have no
+      // placeholder node or reserved seat in their parent's leaf cluster.
+      const points = cometClusterPoints(leaves.length, sponsor.comet.patp, true);
+      const members = [sponsor];
+      let leafIndex = 0;
+      for (const comet of children) {
+        const child = { comet, x: 0, y: 0, topLevel: false };
+        edges.push({ source: sponsor, target: child });
+        if (comet.sponsees.length) {
+          queue.push(child);
+        } else {
+          child.x = points[leafIndex].x;
+          child.y = points[leafIndex].y;
+          leafIndex++;
+          members.push(child);
+        }
+      }
+      let radiusX = 0, radiusY = 0;
+      for (const node of members) {
+        radiusX = Math.max(radiusX, Math.abs(node.x));
+        radiusY = Math.max(radiusY, Math.abs(node.y));
+      }
+      clusters.push({
+        owner: sponsor.comet.patp, members,
+        width: radiusX * 2 + 176, height: radiusY * 2 + 144
+      });
+    }
+  }
+
+  // Top-level and nested sponsor families use the same plot packing.
+  // Families of a root are queued together, keeping their hubs nearby;
+  // the parent-child edge bridges plots instead of spanning a leaf cloud.
+  const plots = [];
+  const columns = Math.max(1, Math.ceil(Math.sqrt(clusters.length)));
+  const outerMargin = cometGraphOuterMargin;
+  let x = outerMargin, y = outerMargin, rowHeight = 0, width = 0;
+  clusters.forEach((cluster, index) => {
+    if (index && index % columns === 0) {
+      x = outerMargin;
+      y += rowHeight + 56;
+      rowHeight = 0;
+    }
+    const centerX = x + cluster.width / 2;
+    const centerY = y + cluster.height / 2;
+    for (const node of cluster.members) {
+      node.x += centerX;
+      node.y += centerY;
+      nodes.push(node);
+    }
+    plots.push({ owner: cluster.owner, x: centerX, y: centerY, width: cluster.width, height: cluster.height });
+    x += cluster.width + 56;
+    width = Math.max(width, x - 56 + outerMargin);
+    rowHeight = Math.max(rowHeight, cluster.height);
+  });
+  // All hub coordinates must be placed before generating cross-plot paths.
+  for (const edge of edges) edge.path = cometConnectionPath(edge.source, edge.target);
+  const layout = { nodes, edges, plots, width: Math.max(800, width), height: Math.max(480, y + rowHeight + outerMargin) };
+  cometGraphLayouts.set(roots, layout);
+  return layout;
+}
+
+function CometNetworkGraph(state) {
+  const overview = state.cometGraphZoom === 'overview';
+  const ownPatp = state.observatoryOur?.patp ?? our;
+  const layout = cometGraphViewLayout(state.cometSponsorshipGraph, state.cometGraphZoom);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('data-render-key', 'comet-network:lines');
+  svg.setAttribute('class', 'comet-network__lines');
+  svg.setAttribute('width', layout.width);
+  svg.setAttribute('height', layout.height);
+  svg.setAttribute('aria-hidden', 'true');
+  for (const { source, target, path } of layout.edges) {
+    const line = document.createElementNS(svg.namespaceURI, 'path');
+    line.setAttribute('data-render-key', `edge:${source.comet.patp}:${target.comet.patp}`);
+    line.setAttribute('d', path);
+    line.setAttribute('class', `comet-network__edge${[source.comet.patp, target.comet.patp].includes(state.selectedCometPatp) ? ' comet-network__edge--selected' : ''}${target.comet.patp === ownPatp ? ' comet-network__edge--own' : ''}`);
+    svg.append(line);
+  }
+  const plane = element('div', {
+    key: 'comet-network:plane', className: 'comet-network__plane',
+    attributes: { style: `width: ${layout.width}px; height: ${layout.height}px` }
+  }, [svg, ...layout.nodes.map(({ comet, x, y, topLevel }) => {
+    const own = comet.patp === ownPatp;
+    const selected = !own && comet.patp === state.selectedCometPatp;
+    return listen(element('button', {
+      key: `comet-node:${comet.patp}`,
+      className: `comet-network__node${comet.sponsees.length ? ' comet-network__node--hub' : ''}${topLevel ? ' comet-network__node--top-level' : ''}${selected ? ' comet-network__node--selected' : ''}${own ? ' comet-network__node--own' : ''}`,
+      attributes: {
+        type: 'button', title: formatCometName(comet.patp, state),
+        'aria-label': `${own ? 'Your comet:' : 'Select'} ${formatCometName(comet.patp, state)}`,
+        'aria-pressed': String(selected), ...(own ? { disabled: '' } : {}),
+        style: `left: ${x}px; top: ${y}px`
+      }
+    }, [
+      element('span', { className: 'comet-network__circle', attributes: { 'aria-hidden': 'true' } }),
+      (!overview || topLevel) && element('span', { className: 'comet-network__name', text: formatCometName(comet.patp, state, true) })
+    ]), 'click', () => { if (!own) selectComet(comet.patp); });
+  })]);
+  const viewport = element('div', {
+    key: 'comet-network', className: `comet-network${overview ? ' comet-network--overview' : ''}`,
+    attributes: { tabindex: '0', role: 'region', 'aria-label': 'Comet network graph. Scroll or drag to explore. Double-click or double-tap to toggle zoom.' }
+  }, [plane]);
+  listen(viewport, 'pointerdown', (event) => {
+    if (event.pointerType === 'touch' || event.button !== 0) return;
+    cometGraphDrags.set(event.currentTarget, {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop, moved: false
+    });
+  });
+  listen(viewport, 'pointermove', (event) => {
+    const drag = cometGraphDrags.get(event.currentTarget);
+    if (!drag || drag.id !== event.pointerId) return;
+    if (!event.buttons) { cometGraphDrags.delete(event.currentTarget); return; }
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag.moved = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.currentTarget.scrollLeft = drag.left - dx;
+    event.currentTarget.scrollTop = drag.top - dy;
+  });
+  const endDrag = (event) => {
+    const drag = cometGraphDrags.get(event.currentTarget);
+    if (!drag || drag.id !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (drag.moved) drag.suppressClickUntil = performance.now() + 400;
+    drag.id = null;
+  };
+  listen(viewport, 'pointerup', endDrag);
+  listen(viewport, 'pointercancel', endDrag);
+  listen(viewport, 'dblclick', (event) => {
+    const now = performance.now();
+    if (cometGraphDrags.get(event.currentTarget)?.suppressClickUntil > now ||
+        cometGraphTaps.get(event.currentTarget)?.suppressDblClickUntil > now) return;
+    event.preventDefault();
+    toggleCometGraphZoom();
+  });
+  listen(viewport, 'touchstart', (event) => {
+    const taps = cometGraphTaps.get(event.currentTarget) ?? {};
+    if (event.touches.length === 1) {
+      const touch = event.touches[0];
+      taps.start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, at: performance.now() };
+    } else {
+      taps.start = null;
+      taps.last = null;
+    }
+    cometGraphTaps.set(event.currentTarget, taps);
+  }, { passive: true });
+  listen(viewport, 'touchmove', (event) => {
+    const taps = cometGraphTaps.get(event.currentTarget);
+    const start = taps?.start;
+    const touch = event.touches[0];
+    if (start && (event.touches.length !== 1 || touch.identifier !== start.id ||
+        Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10)) {
+      taps.start = null;
+      taps.last = null;
+    }
+  }, { passive: true });
+  listen(viewport, 'touchcancel', (event) => {
+    cometGraphTaps.delete(event.currentTarget);
+  }, { passive: true });
+  listen(viewport, 'touchend', (event) => {
+    const taps = cometGraphTaps.get(event.currentTarget);
+    const start = taps?.start;
+    const touch = event.changedTouches[0];
+    if (!start) return;
+    taps.start = null;
+    const now = performance.now();
+    if (event.touches.length || !touch || touch.identifier !== start.id ||
+        now - start.at > 300 || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
+      taps.last = null;
+      return;
+    }
+    if (taps.last && now - taps.last.at < 350 &&
+        Math.hypot(touch.clientX - taps.last.x, touch.clientY - taps.last.y) < 24) {
+      // Prevent a synthetic second click or native dblclick from toggling
+      // again or selecting a node moved underneath the second tap.
+      event.preventDefault();
+      taps.last = null;
+      taps.suppressDblClickUntil = now + 500;
+      toggleCometGraphZoom();
+    } else {
+      taps.last = { x: touch.clientX, y: touch.clientY, at: now };
+    }
+  }, { passive: false });
+  listen(viewport, 'click', (event) => {
+    const drag = cometGraphDrags.get(event.currentTarget);
+    if (drag?.suppressClickUntil > performance.now() ||
+        cometGraphTaps.get(event.currentTarget)?.suppressDblClickUntil > performance.now()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, { capture: true });
+  return viewport;
+}
+
+function formatCometFief(fief) {
+  if (!fief) return 'Not declared';
+  const host = fief.type === 'turf'
+    ? fief.domains.map((labels) => [...labels].reverse().join('.')).join(', ')
+    : fief.type === 'ipv6' ? `[${fief.address}]` : fief.address;
+  return `${host}:${fief.port}`;
+}
+
+const cometPeerFields = [
+  ['life', 'Life'],
+  ['rift', 'Rift'],
+  ['sponsor', 'Sponsor'],
+  ['fief', 'Declared endpoint'],
+  ['route', 'Route'],
+  ['status', 'Connection'],
+  ['last-contact', 'Last contact'],
+  ['tracking-started', 'Tracking began'],
+  ['sending', 'Sending flows'],
+  ['receiving', 'Receiving flows'],
+  ['remote-scries', 'Remote scries'],
+  ['closing', 'Closing flows'],
+  ['corked', 'Corked flows'],
+  ['halted', 'Halted flows'],
+  ['nacks', 'Negative acknowledgments'],
+  ['pass', 'Pass']
+];
+
+function CometPeerSkeleton(key) {
+  return element('div', {
+    key, className: 'comet-peer', attributes: { 'aria-busy': 'true', 'aria-label': 'Loading networking data' }
+  }, [element('dl', { className: 'comet-peer__fields' }, cometPeerFields.map(([field, label]) => {
+    const row = BlockDetailField(label, '', `${key}:${field}`);
+    row.querySelector('dd').append(element('span', {
+      className: `skeleton comet-peer__skeleton${field === 'pass' ? ' comet-peer__skeleton--pass' : ''}`,
+      attributes: { 'aria-hidden': 'true' }
+    }));
+    return row;
+  }))]);
+}
+
+function CometPeerDetails(patp, state) {
+  if (!patp) return null;
+  const key = `comet-peer:${patp}`;
+  const status = (text) => element('p', {
+    key: `${key}:status`, className: 'comet-peer__status', text,
+    attributes: { role: 'status' }
+  });
+  if (state.pendingCometPeers.has(patp)) return CometPeerSkeleton(key);
+  if (state.cometPeerErrors.has(patp)) {
+    return element('div', { key: `${key}:error` }, [
+      status(state.cometPeerErrors.get(patp)),
+      listen(element('button', {
+        className: 'comet-peer__retry', text: 'Retry', attributes: { type: 'button' }
+      }), 'click', () => {
+        scryCometPeer(patp);
+        renderUrbitExplorer();
+      })
+    ]);
+  }
+  if (!state.cometPeers.has(patp)) return CometPeerSkeleton(key);
+  const peer = state.cometPeers.get(patp);
+  if (!peer) return status('No known Ames peer data for this comet.');
+
+  const route = peer.route;
+  const lane = route?.lane;
+  const routeText = route
+    ? `${route.direct ? 'Direct' : 'Indirect'} · ${lane?.ship ? formatCometName(lane.ship, state) : lane?.address ?? 'Unknown lane'}`
+    : 'No route';
+  const bones = (items) => items?.length ? items.join(', ') : 'None';
+  const topLevelSponsor = peer.sponsor === patp ||
+    state.cometSponsorshipGraph?.some((comet) => comet.patp === patp);
+  const values = {
+    'life': peer.life,
+    'rift': peer.rift,
+    'sponsor': topLevelSponsor ? '~' : formatCometName(peer.sponsor, state),
+    'fief': formatCometFief(peer.fief),
+    'route': routeText,
+    'status': peer.qos?.status ?? 'Unavailable',
+    'last-contact': formatPeerTimestamp(peer.qos?.['last-contact']),
+    'tracking-started': formatPeerTimestamp(peer.qos?.['tracking-started']),
+    'sending': peer.flows?.sending ?? 0,
+    'receiving': peer.flows?.receiving ?? 0,
+    'remote-scries': peer.flows?.['remote-scries'] ?? 0,
+    'closing': bones(peer.flows?.closing),
+    'corked': bones(peer.flows?.corked),
+    'halted': bones(peer.flows?.halted),
+    'nacks': peer.flows?.nacks ?? 0,
+    'pass': peer.pass
+  };
+  const fields = cometPeerFields.map(([field, label]) =>
+    BlockDetailField(label, values[field] ?? 'Unavailable', `${key}:${field}`)
+  );
+  return element('div', { key, className: 'comet-peer' }, [
+    element('dl', { className: 'comet-peer__fields' }, fields)
+  ]);
+}
+
+function selectNetworkPage(page) {
+  if (!['urbit', 'bitcoin'].includes(page) || page === explorerState.networkPage) return;
+  stopCometPan();
+  if (explorerState.networkPage === 'urbit') {
+    const graph = document.querySelector('.comet-network');
+    if (graph) explorerState.cometGraphScroll = { left: graph.scrollLeft, top: graph.scrollTop };
+  } else {
+    explorerState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
+    explorerState.bitcoinHeaderAtStart = headerRowIsAtStart();
+  }
+  if (networkPanelFrame !== null) {
+    cancelAnimationFrame(networkPanelFrame);
+    networkPanelFrame = null;
+  }
+  dirtyNetworkTabs.clear();
+  explorerState.networkPage = page;
+  renderExplorer(page === 'bitcoin' ? explorerState.bitcoinHeaderScrollAnchor : null);
+}
+
+function NetworkPageTab(page, label, state) {
+  const selected = state.networkPage === page;
+  const tab = listen(element('button', {
+    key: `network-page-tab:${page}`, className: 'network-page-tab', text: label,
+    attributes: {
+      type: 'button', role: 'tab', id: `network-page-tab-${page}`,
+      'aria-selected': String(selected), 'aria-controls': `network-page-${page}`,
+      tabindex: selected ? '0' : '-1'
+    }
+  }), 'click', () => selectNetworkPage(page));
+  return listen(tab, 'keydown', (event) => {
+    const destination = { ArrowLeft: page === 'urbit' ? 'bitcoin' : 'urbit',
+      ArrowRight: page === 'urbit' ? 'bitcoin' : 'urbit', Home: 'urbit', End: 'bitcoin' }[event.key];
+    if (!destination) return;
+    event.preventDefault();
+    selectNetworkPage(destination);
+    document.getElementById(`network-page-tab-${destination}`)?.focus();
+  });
+}
+
+function GWLogo() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('data-render-key', 'comet-identity-logo');
+  svg.setAttribute('class', 'comet-identity-panel__logo');
+  svg.setAttribute('viewBox', '0 0 10 10');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', 'M5 0v5.6m-5 0h10m-8.35 2h6.7m-5 2h3.3');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '0.8');
+  svg.append(path);
+  return svg;
+}
+
+function CometIdentityPanel(state) {
+  return element('header', {
+    key: 'comet-identity-panel', className: 'panel comet-identity-panel',
+    attributes: { 'aria-label': 'Your comet' }
+  }, [
+    element('h2', { className: 'comet-identity-panel__name' }, [
+      GWLogo(),
+      element('span', { text: formatCometName(state.observatoryOur?.patp ?? our, state) })
+    ]),
+    element('nav', {
+      key: 'network-page-tabs', className: 'network-page-tabs',
+      attributes: { role: 'tablist', 'aria-label': 'Network pages' }
+    }, [
+      NetworkPageTab('urbit', 'Urbit Network', state),
+      NetworkPageTab('bitcoin', 'Bitcoin Network', state)
+    ])
+  ]);
+}
+
+function cometSearchNames(comet, format) {
+  return (format === 'patp' ? [comet.patp, truncateCometPatp(comet.patp)]
+    : [comet.nym, comet.nym ? truncateCometNym(comet.nym) : ''])
+    .filter(Boolean).map((name) => name.toLowerCase().replace(/^[~.]+/, ''));
+}
+
+function cometNymWordRank(nym, words) {
+  const nameWords = nym.toLowerCase().split('.').filter(Boolean);
+  // Each entered word must remain a prefix of a word in this nym.
+  if (!words.every((word) => nameWords.some((name) => name.startsWith(word)))) return Infinity;
+  const sequenceAt = (sequence, start) => sequence.every((word, index) => nameWords[start + index]?.startsWith(word));
+  // Prefer the whole query as a consecutive sequence anywhere in the nym.
+  if (nameWords.some((_, index) => sequenceAt(words, index))) return 0;
+  // Then prefer a prefix and suffix, with the unentered middle omitted.
+  if (words.length <= nameWords.length) {
+    for (let split = 1; split < words.length; split++) {
+      if (sequenceAt(words.slice(0, split), 0) &&
+          sequenceAt(words.slice(split), nameWords.length - (words.length - split))) return 1;
+    }
+  }
+  return 2;
+}
+
+function cometSearchMatches(query, state) {
+  const needle = query.trim().toLowerCase().replace(/^[~.]+/, '');
+  if (!/[a-z0-9]/i.test(needle)) return [];
+  const wordQuery = /\s/.test(query.trim()) && !/[~.]/.test(query)
+    ? needle.split(/\s+/) : null;
+  const known = new Map();
+  const add = (patp, nym = '') => {
+    if (patp) known.set(patp, { patp, nym: nym || state.cometNyms.get(patp) || '' });
+  };
+  const pending = [...(state.cometSponsorshipGraph ?? [])];
+  while (pending.length) {
+    const comet = pending.pop();
+    add(comet.patp, formatCometNym(comet.nym, comet.verified));
+    pending.push(...comet.sponsees);
+  }
+  for (const [patp, nym] of state.cometNyms) add(patp, nym);
+  for (const [patp, peer] of state.cometPeers) {
+    if (!peer) continue;
+    add(patp);
+    add(peer.sponsor);
+    add(peer.route?.lane?.ship);
+  }
+  if (state.observatoryOur) add(state.observatoryOur.patp,
+    formatCometNym(state.observatoryOur.nym, state.observatoryOur.verified));
+  const rank = (comet, format) => {
+    if (wordQuery) return format === 'nym'
+      ? cometNymWordRank(comet.nym, wordQuery) : Infinity;
+    const names = cometSearchNames(comet, format);
+    return names.includes(needle) ? 0 : names.some((name) => name.startsWith(needle)) ? 1
+      : names.some((name) => name.includes(needle)) ? 2 : Infinity;
+  };
+  const preferred = query.trim().startsWith('~') ? 'patp'
+    : query.trim().startsWith('.') ? 'nym' : state.cometNameFormat;
+  return [...known.values()]
+    .map((comet) => {
+      const patpRank = rank(comet, 'patp');
+      const nymRank = rank(comet, 'nym');
+      const format = patpRank < nymRank ? 'patp' : nymRank < patpRank ? 'nym' : preferred;
+      return { ...comet, searchName: comet[format], searchRank: Math.min(patpRank, nymRank) };
+    })
+    .filter((comet) => Number.isFinite(comet.searchRank))
+    .sort((a, b) => a.searchRank - b.searchRank || a.patp.localeCompare(b.patp));
+}
+
+function CometSearchName(name, query) {
+  const needle = query.trim().toLowerCase().replace(/^[~.]+/, '');
+  const lower = name.toLowerCase();
+  const highlighted = new Set();
+  const wordQuery = /\s/.test(query.trim()) && !/[~.]/.test(query);
+  if (wordQuery) {
+    const words = needle.split(/\s+/);
+    for (const match of lower.matchAll(/[^.]+/g)) {
+      for (const word of words) {
+        if (match[0].startsWith(word)) {
+          for (let i = 0; i < word.length; i++) highlighted.add(match.index + i);
+        }
+      }
+    }
+  } else if (needle) {
+    // Map abbreviated search forms back onto the full name in the dropdown.
+    const offset = name.match(/^[~.]+/)?.[0].length ?? 0;
+    const variants = [Array.from({ length: name.length - offset }, (_, i) => offset + i)];
+    const words = [...lower.matchAll(/[^~.\-]+/g)];
+    if (words.length > 1) {
+      const first = words[0], last = words[words.length - 1];
+      variants.push([
+        ...Array.from({ length: first[0].length }, (_, i) => first.index + i),
+        ...Array(name.startsWith('~') ? 1 : 3).fill(null),
+        ...Array.from({ length: last[0].length }, (_, i) => last.index + i)
+      ]);
+    }
+    for (const indices of variants) {
+      const text = indices.map((i) => i === null ? (name.startsWith('~') ? '_' : '.') : lower[i]).join('');
+      for (let start = text.indexOf(needle); start !== -1; start = text.indexOf(needle, start + 1)) {
+        for (const i of indices.slice(start, start + needle.length)) {
+          if (i !== null) highlighted.add(i);
+        }
+      }
+    }
+  }
+  const parts = [];
+  for (let start = 0; start < name.length;) {
+    const matched = highlighted.has(start);
+    let end = start + 1;
+    while (end < name.length && highlighted.has(end) === matched) end++;
+    parts.push(element('span', {
+      text: name.slice(start, end), className: matched ? 'comet-search__match' : ''
+    }));
+    start = end;
+  }
+  return element('span', {}, parts);
+}
+
+function renderCometSearch() {
+  if (explorerState.networkPage !== 'urbit') return;
+  const form = document.querySelector('[data-render-key="comet-search"]');
+  if (form) reconcileNode(form, CometSearch(explorerState));
+  else renderUrbitExplorer();
+}
+
+addEventListener('keydown', (event) => {
+  if (explorerState.networkPage !== 'urbit' || event.key !== '/' ||
+      event.defaultPrevented || event.isComposing || event.repeat ||
+      event.ctrlKey || event.metaKey || event.altKey ||
+      event.target?.isContentEditable || event.target?.closest?.('input, textarea, select')) return;
+  event.preventDefault();
+  if (!explorerState.cometSearchOpen) toggleCometSearch();
+  else document.querySelector('.comet-search__input')?.focus({ preventScroll: true });
+});
+
+function toggleCometSearch() {
+  explorerState.cometSearchOpen = !explorerState.cometSearchOpen;
+  explorerState.cometSearchError = null;
+  renderCometSearch();
+  document.querySelector(explorerState.cometSearchOpen ? '.comet-search__input' : '.comet-search__toggle')
+    ?.focus({ preventScroll: true });
+}
+
+function chooseCometSearchResult(patp) {
+  explorerState.cometSearchOpen = false;
+  explorerState.cometSearchQuery = '';
+  explorerState.cometSearchError = null;
+  explorerState.cometSearchActiveIndex = 0;
+  selectComet(patp, { center: true });
+  document.querySelector('.comet-search__toggle')?.focus({ preventScroll: true });
+}
+
+function submitCometSearch(event) {
+  event.preventDefault();
+  const matches = cometSearchMatches(explorerState.cometSearchQuery, explorerState).slice(0, 8);
+  const match = matches[Math.min(explorerState.cometSearchActiveIndex, matches.length - 1)];
+  if (match) chooseCometSearchResult(match.patp);
+  else {
+    explorerState.cometSearchError = 'No matching peer found.';
+    renderCometSearch();
+  }
+}
+
+function CometSearch(state) {
+  const matches = state.cometSearchOpen && !state.cometSearchError
+    ? cometSearchMatches(state.cometSearchQuery, state).slice(0, 8) : [];
+  const active = Math.min(state.cometSearchActiveIndex, matches.length - 1);
+  const input = element('input', {
+    key: 'comet-search:input', className: 'comet-search__input',
+    attributes: {
+      id: 'comet-search-input', type: 'search', placeholder: 'Search for a peer',
+      value: state.cometSearchQuery, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
+      role: 'combobox', 'aria-label': 'Search for a peer', 'aria-autocomplete': 'list',
+      'aria-controls': 'comet-search-suggestions', 'aria-expanded': String(matches.length > 0),
+      'aria-invalid': String(Boolean(state.cometSearchError)),
+      ...(matches[active] ? { 'aria-activedescendant': `comet-search-option-${active}` } : {}),
+      ...(state.cometSearchError ? { 'aria-describedby': 'comet-search-error' } : {}),
+      ...(!state.cometSearchOpen ? { disabled: '' } : {})
+    }
+  });
+  listen(input, 'input', (event) => {
+    explorerState.cometSearchQuery = event.currentTarget.value;
+    explorerState.cometSearchActiveIndex = 0;
+    explorerState.cometSearchError = null;
+    renderCometSearch();
+  });
+  listen(input, 'keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      toggleCometSearch();
+    } else if (matches.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      explorerState.cometSearchActiveIndex = (active + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+      renderCometSearch();
+      document.getElementById(`comet-search-option-${explorerState.cometSearchActiveIndex}`)
+        ?.scrollIntoView({ block: 'nearest' });
+    }
+  });
+  return listen(element('form', {
+    key: 'comet-search', className: `comet-search${state.cometSearchOpen ? ' comet-search--open' : ''}`,
+    attributes: { role: 'search', 'aria-label': 'Comet search' }
+  }, [
+    listen(element('button', {
+      key: 'comet-search:toggle', className: 'comet-graph-panel__button comet-search__toggle', text: '🔍︎',
+      attributes: {
+        type: 'button', 'aria-label': 'Toggle peer search', 'aria-controls': 'comet-search-input',
+        'aria-expanded': String(state.cometSearchOpen)
+      }
+    }), 'click', toggleCometSearch),
+    element('div', {
+      key: 'comet-search:field', className: 'comet-search__field',
+      attributes: { 'aria-hidden': String(!state.cometSearchOpen) }
+    }, [input]),
+    matches.length ? element('ul', {
+      key: 'comet-search:suggestions', className: 'comet-search__suggestions',
+      attributes: { id: 'comet-search-suggestions', role: 'listbox', 'aria-label': 'Matching peers' }
+    }, matches.map((comet, index) => element('li', {
+      key: `comet-search:result:${comet.patp}`, attributes: { role: 'presentation' }
+    }, [listen(element('button', {
+      className: 'comet-search__option',
+      attributes: {
+        id: `comet-search-option-${index}`, type: 'button', role: 'option', tabindex: '-1',
+        'aria-selected': String(index === active)
+      }
+    }, [
+      CometSearchName(comet.searchName, state.cometSearchQuery)
+    ]), 'click', () => chooseCometSearchResult(comet.patp))]))) : null,
+    state.cometSearchOpen && state.cometSearchError ? element('p', {
+      key: 'comet-search:error', className: 'comet-search__error', text: state.cometSearchError,
+      attributes: { id: 'comet-search-error', role: 'alert' }
+    }) : null
+  ]), 'submit', submitCometSearch);
+}
+
+function CometGraphPanel(state) {
+  return element('section', {
+    key: 'comet-graph-panel', className: 'panel comet-graph-panel',
+    attributes: { 'aria-label': 'Comet sponsorship graph' }
+  }, [
+    CometSearch(state),
+    element('div', { key: 'comet-graph:controls', className: 'comet-graph-panel__controls' }, [
+      listen(element('button', {
+        key: 'comet-graph:names', className: 'comet-graph-panel__button',
+        attributes: {
+          type: 'button', 'aria-label': 'Display mnemonym names',
+          'aria-pressed': String(state.cometNameFormat === 'nym'),
+          title: state.cometNameFormat === 'nym' ? 'Switch to patps' : 'Switch to nyms'
+        }
+      }, [element('span', {
+        key: `comet-graph:name-icon:${state.cometNameTogglePulse}`,
+        className: `comet-name-icon${state.cometNameTogglePulse ? ' comet-name-icon--pulse' : ''}`,
+        text: state.cometNameFormat === 'nym' ? '•' : '~',
+        attributes: { 'aria-hidden': 'true' }
+      })]), 'click', toggleCometNameFormat),
+      listen(element('button', {
+        key: 'comet-graph:refresh', className: 'comet-graph-panel__button',
+        attributes: {
+          type: 'button', 'aria-label': 'Refresh comet graph',
+          'aria-busy': String(state.cometRefreshState === 'loading'),
+          title: state.cometRefreshState === 'loading' ? 'Refreshing comet graph…'
+            : state.cometRefreshState === 'success' ? 'Comet graph refreshed' : 'Refresh comet graph',
+          ...(state.cometRefreshState === 'loading' ? { disabled: '' } : {})
+        }
+      }, [element('span', {
+        key: 'comet-graph:refresh-icon',
+        className: `comet-refresh-icon comet-refresh-icon--${state.cometRefreshState}`,
+        text: '↻', attributes: { 'aria-hidden': 'true' }
+      })]), 'click', scryComets)
+    ]),
+    element('div', {
+      key: 'comet-graph:zoom-controls', className: 'comet-graph-panel__zoom',
+      attributes: { role: 'group', 'aria-label': 'Graph navigation' }
+    }, [
+      CometPanButton('up', '▲', 0, -1, !state.cometSponsorshipGraph?.length),
+      CometPanButton('left', '◀', -1, 0, !state.cometSponsorshipGraph?.length),
+      listen(element('button', {
+        key: 'comet-graph:zoom', className: 'comet-graph-panel__button comet-graph-panel__zoom-button',
+        text: state.cometGraphZoom === 'overview' ? '+' : '−',
+        attributes: {
+          type: 'button', 'aria-label': 'Sponsor overview',
+          'aria-pressed': String(state.cometGraphZoom === 'overview'),
+          title: state.cometGraphZoom === 'overview' ? 'Show full network' : 'Show sponsor overview',
+          ...(!state.cometSponsorshipGraph?.length ? { disabled: '' } : {})
+        }
+      }), 'click', toggleCometGraphZoom),
+      CometPanButton('right', '▶', 1, 0, !state.cometSponsorshipGraph?.length),
+      CometPanButton('down', '▼', 0, 1, !state.cometSponsorshipGraph?.length)
+    ]),
+    state.cometSponsorshipGraph?.length
+      ? CometNetworkGraph(state)
+      : element('p', {
+          key: 'comet-graph:status', className: 'comet-graph-panel__status',
+          attributes: { role: 'status' },
+          text: state.cometScryError ?? (state.cometSponsorshipGraph === null
+            ? 'Loading comets…'
+            : 'No comets found.')
+        })
+  ]);
+}
+
+function CometDetailsPanel(state) {
+  const selectedPatp = state.selectedCometPatp;
+  return element('section', {
+    key: 'comet-details-panel', className: 'panel comet-details-panel',
+    attributes: { 'aria-label': 'Selected comet details' }
+  }, [
+    element('p', {
+      key: 'comet-details:selected-name', className: 'comet-details-panel__name',
+      text: selectedPatp ? formatCometName(selectedPatp, state) : 'No comet selected.'
+    }),
+    CometPeerDetails(selectedPatp, state)
+  ]);
+}
+
+function BitcoinNetworkPage(state) {
   const selectedBlock = getSelectedBlock(state);
   const blockData = selectedBlock
     ? state.blocks.get(selectedBlock.hash)
     : null;
 
-  return element('main', {
-    key: 'explorer',
-    className: 'explorer'
+  return element('div', {
+    key: 'network-page:bitcoin', className: 'network-page',
+    attributes: { id: 'network-page-bitcoin', role: 'tabpanel', 'aria-labelledby': 'network-page-tab-bitcoin' }
   }, [
     BlockHeaderPanel(visibleHeaders(state), selectedBlock),
     element('section', {
@@ -3299,5 +4530,19 @@ function ExplorerApp(state) {
           : PeersPanel(state.peers, state.addresses, state.blacklist, state.selectedTab.type)
       ])
     ])
+  ]);
+}
+
+function UrbitNetworkPage(state) {
+  return element('div', {
+    key: 'network-page:urbit', className: 'network-page',
+    attributes: { id: 'network-page-urbit', role: 'tabpanel', 'aria-labelledby': 'network-page-tab-urbit' }
+  }, [CometGraphPanel(state), CometDetailsPanel(state)]);
+}
+
+function ExplorerApp(state) {
+  return element('main', { key: 'explorer', className: 'explorer' }, [
+    CometIdentityPanel(state),
+    state.networkPage === 'bitcoin' ? BitcoinNetworkPage(state) : UrbitNetworkPage(state)
   ]);
 }

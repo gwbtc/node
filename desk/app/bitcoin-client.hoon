@@ -269,7 +269,7 @@
   ::
       %disconnect-peer
     =*  erp  p.act
-    %+  disconnect-peer
+    %^  disconnect-peer  &
         ~
         erp
   ::
@@ -277,7 +277,7 @@
     =*  erp  earth-address.p.act
     =/  ban  [reason.p.act expiration.p.act]
     ?:  (~(has by earth-peers) erp)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ban
           erp
     %+  blacklist-address
@@ -304,7 +304,7 @@
       %del-address
     =*  erp  p.act
     =?  cor  (~(has by earth-peers) erp)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ~
           erp
     %-  del-address
@@ -853,16 +853,16 @@
       ?>  =(wir name.sin)
       ?-  -.p.sin
       ::
-          %peer   (disconnect-peer ~ erp)
-          %close  (disconnect-peer ~ erp)
-          %local  (disconnect-peer ~ erp)
+          %peer   (disconnect-peer | ~ erp)
+          %close  (disconnect-peer | ~ erp)
+          %local  (disconnect-peer | ~ erp)
       ::
           %connect
         ?-  p.p.sin
-            %taken    (disconnect-peer ~ erp)
-            %invalid  (disconnect-peer ~ erp)
-            %refused  (disconnect-peer ['tcp error: refused' ~ ~d3] erp)
-            %timeout  (disconnect-peer ['tcp error: timeout' ~ ~d3] erp)
+            %taken    (disconnect-peer | ~ erp)
+            %invalid  (disconnect-peer | ~ erp)
+            %refused  (disconnect-peer | ['tcp error: refused' ~ ~d3] erp)
+            %timeout  (disconnect-peer | ['tcp error: timeout' ~ ~d3] erp)
         ==
       ::
       ==
@@ -875,7 +875,7 @@
     ?~  erd  cor
     ?.  ?=([%behn %wake *] sin)  cor
     ?:  handshake-done.u.erd  cor
-    %+  disconnect-peer
+    %^  disconnect-peer  &
         ['handshake timeout' ~ ~d1]
         erp
   ::
@@ -886,7 +886,7 @@
     ?.  ?=([%behn %wake *] sin)  cor
     :: if the previous ping hasn't been answered, disconnect and ban
     ?:  .?(outbound-ping.u.erd)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['ping timeout' ~^~d3]
           erp
     %-  send-ping
@@ -1007,13 +1007,6 @@
     =.  cor  schedule-blacklist-cleanup
     %-  emil
         caz
-  ::
-      [%explorer %file-update ~]
-    ?.  ?=([%clay %writ *] sin)  cor
-    ~?  verb.config  'updating explorer ui'
-    =.  cor  (emil set-explorer-ui)
-    =.  cor  (emit watch-explorer-ui-files)
-    cor
   ::
   ==
 ::
@@ -1782,13 +1775,13 @@
       erd
 ::
 ++  disconnect-peer
-  |=  [ban=$@(~ [reason=@t expiration=(unit @dr)]) erp=earth-address]
+  |=  [close-tcp=? ban=$@(~ [reason=@t expiration=(unit @dr)]) erp=earth-address]
   ^+  cor
   =/  was-synced  is-fully-synced
   =/  erd  (~(get by earth-peers) erp)
   ?~  erd  cor
   =.  earth-peers  (~(del by earth-peers) erp)
-  =.  cor  (emit ~(close tcp erp))
+  =?  cor  close-tcp  (emit ~(close tcp erp))
   =.  cor
     ?^  ban  (blacklist-address erp ban)
     =/  ard  (~(got by earth-addresses) erp)
@@ -2087,19 +2080,19 @@
       %version
     ~?  verb.config  msg
     ?:  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['version message after handshake' ~^~d10]
           erp
     ?:  got-version.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['redundant version message' ~^~d10]
           erp
     ?:  (lth version.msg minimum-peer-protocol-version.config)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['incompatible protocol version' ~^~d3]
           erp
     ?.  (peer-services-are-sufficient services.msg)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['insufficient services' ~^~d3]
           erp
     =:  got-version.erd      &
@@ -2119,11 +2112,11 @@
       %wtxidrelay
     ~?  verb.config  msg
     ?:  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['wtxidrelay message after handshake' ~^~d10]
           erp
     ?.  got-version.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['wtxidrelay message before version message' ~^~d10]
           erp
     =.  wtxidrelay.erd  &
@@ -2132,11 +2125,11 @@
       %verack
     ~?  verb.config  msg
     ?:  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['verack message after handshake' ~^~d10]
           erp
     ?.  got-version.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['verack message before version message' ~^~d10]
           erp
     =.  handshake-done.erd  &
@@ -2155,7 +2148,7 @@
   ::
       %ping
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['ping message before handshake' ~^~d10]
           erp
     %-  emit
@@ -2166,7 +2159,7 @@
   ::
       %pong
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['pong message before handshake' ~^~d10]
           erp
     ?~  outbound-ping.erd  cor
@@ -2186,11 +2179,11 @@
       %addr
     ~?  verb.config  [%addr (lent addresses.msg)]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addr message before handshake' ~^~d10]
           erp
     ?:  =(~ addresses.msg)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addr message with null addresses' ~^~d10]
           erp
     %+  handle-addrv2  erp
@@ -2207,11 +2200,11 @@
       %addrv2
     ~?  verb.config  [%addrv2 (lent addresses.msg)]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addrv2 message before handshake' ~^~d10]
           erp
     ?:  =(~ addresses.msg)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addrv2 message with null addresses' ~^~d10]
           erp
     %+  handle-addrv2
@@ -2221,7 +2214,7 @@
       %inv
     ~?  verb.config  %inv
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['inv message before handshake' ~^~d10]
           erp
     =/  inv
@@ -2264,7 +2257,7 @@
   ::
       %getdata
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['getdata message before handshake' ~^~d10]
           erp
     |-
@@ -2307,7 +2300,7 @@
   ::
       %block
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['block message before handshake' ~^~d10]
           erp
     :: find a known, valid header corresponding to this block,
@@ -2320,7 +2313,7 @@
     =/  mer  (make-merkle-root:b-val +.bok)
     ?.  =(mer merkle-root.block-header.hed)
       ~?  verb.config  %block-merkle-root-verification-fail
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['block failed merkle root verification' ~^~d10]
           erp
     =?  block-cache  (height-is-in-cache-range het block-cache-range.config)
@@ -2398,7 +2391,7 @@
   ::
       %cfilter
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['cfilter message before handshake' ~^~d10]
           erp
     ?>  =(0 filter-type.msg)
@@ -2436,7 +2429,7 @@
           fil
     ?.  =(fed this-filter-header)
       ~?  verb.config  %block-filter-verification-fail
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['cfilter failed verification' ~^~d10]
           erp
     =?  filter-cache  (height-is-in-cache-range het filter-cache-range.config)
@@ -2499,7 +2492,7 @@
       %cfheaders
     ~?  verb.config  [%filter-headers-from erp]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['cfheaders message before handshake' ~^~d10]
           erp
     =/  len  (lent filter-hashes.msg)
@@ -2574,7 +2567,7 @@
       %headers
     ~?  verb.config  [%headers-from erp]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['headers message before handshake' ~^~d10]
           erp
     =/  is-sync-response
@@ -2626,7 +2619,7 @@
         %invalid
       ~?  verb.config  [%invalid-block-header block-hash.val validation-checks.val hed]
       =.  cor
-        %+  disconnect-peer
+        %^  disconnect-peer  &
             ['invalid block header' ~^~d10]
             erp
       ?:  |(?=(^ header-sync-req) is-fully-synced)  cor
@@ -2875,59 +2868,6 @@
   ::
   --
 ::
-++  set-explorer-ui
-  ^-  (list card)
-  =/  bek  /[(scot %p p.byk.bowl)]/[q.byk.bowl]/[(scot %da now.bowl)]
-  =/  html-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'text/html'] ~]
-    :-  ~
-    %-  as-octt:mimes:html
-    %-  en-xml:html
-    ;html(our +:(scow %p our.bowl))
-      ;head
-        ;meta(charset "utf-8");
-        ;meta(name "viewport", content "width=device-width, initial-scale=1");
-        ;title:"Bitcoin Explorer"
-        ;link(href "explorer.css", rel "stylesheet");
-      ==
-      ;body
-        ;script(src "explorer.js");
-      ==
-    ==
-  =/  css-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'text/css'] ~]
-    :-  ~
-    %-  as-octs:mimes:html
-    .^  @t
-        %cx
-        (weld bek /fil/explorer/css)
-    ==
-  =/  js-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'application/javascript'] ~]
-    :-  ~
-    %-  as-octs:mimes:html
-    .^  @t
-        %cx
-        (weld bek /fil/explorer/js)
-    ==
-  :~  [%pass /explorer/set-response/html %arvo %e %set-response '/explorer' ~ html-res]
-      [%pass /explorer/set-response/css %arvo %e %set-response '/explorer.css' ~ css-res]
-      [%pass /explorer/set-response/js %arvo %e %set-response '/explorer.js' ~ js-res]
-  ==
-::
-++  watch-explorer-ui-files
-  ^-  card
-  [%pass /explorer/file-update %arvo %c %warp our.bowl q.byk.bowl [~ %next %z da+now.bowl /fil/explorer]]
-::
   ::
 ::
 ++  init-config                                            :: TODO: find optimal default config values
@@ -2957,8 +2897,6 @@
 ::
 ++  init
   ^+  cor
-  =.  cor  (emil set-explorer-ui)
-  =.  cor  (emit watch-explorer-ui-files)
   :: %mainnet by default
   :: in order to use a test network, change the parameter below.
   :: (if the agent was already running, you must nuke it and rebuild)
