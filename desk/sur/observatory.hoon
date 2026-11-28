@@ -4,6 +4,7 @@
 +$  comet
   $:  patp=@p
       nym=@t
+      verified=_|
   ==
 ::
 +$  our-data  [who=comet custody=gw-custody-log]

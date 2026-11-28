@@ -13,6 +13,7 @@
     %-  object
     :~  ['patp' [%s (scot %p patp.who.dat)]]
         ['nym' [%s nym.who.dat]]
+        ['verified' [%b verified.who.dat]]
         ['custody' [%a (turn custody.dat entry-json)]]
     ==
   --

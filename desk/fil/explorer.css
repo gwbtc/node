@@ -488,6 +488,10 @@ dd {
   stroke: #70c5a7;
 }
 
+.comet-network__edge--own {
+  stroke: #b49aeb;
+}
+
 .comet-network__node {
   --comet-circle-size: 22px;
   position: absolute;
@@ -548,8 +552,23 @@ dd {
   background: #70c5a7;
 }
 
-.comet-network__node:hover .comet-network__circle {
+.comet-network__node:not(.comet-network__node--own):hover .comet-network__circle {
   box-shadow: 0 0 0 5px #a3bad422;
+}
+
+.comet-network__node--own {
+  color: #b49aeb;
+  cursor: default;
+}
+
+.comet-network__node--own .comet-network__name {
+  font-weight: 700;
+}
+
+.comet-network__node--own .comet-network__circle {
+  border-color: #b49aeb;
+  background: #b49aeb;
+  box-shadow: none;
 }
 
 .comet-network--overview .comet-network__node {

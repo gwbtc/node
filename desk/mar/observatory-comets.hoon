@@ -26,6 +26,7 @@
   %-  object
   :~  ['patp' [%s (scot %p patp.who)]]
       ['nym' [%s nym.who]]
+      ['verified' [%b verified.who]]
   ==
 ::
 ::  Preserve list order; an absent sponsor becomes JSON null.
@@ -35,6 +36,7 @@
   %-  object
   :~  ['patp' [%s (scot %p patp.who)]]
       ['nym' [%s nym.who]]
+      ['verified' [%b verified.who]]
       ['sponsor' ?~(sponsor ~ (comet-json u.sponsor))]
   ==
 --

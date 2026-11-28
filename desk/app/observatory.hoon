@@ -52,24 +52,28 @@
       [%x %our ~]
     =/  dat
       ^-  our-data
-      [[our.bowl (de:ship:me our.bowl)] gw-custody:scry]
+      :_  gw-custody:scry
+          [our.bowl (de:ship:me our.bowl) &]
     :+  ~  ~
     :-  %observatory-our
     !>  dat
   ::
       [%x %comets ~]
     =/  cuz  gw-confidential:scry
+    =/  tru  gw-trusted:scry
+    =/  all  (~(uni in cuz) ~(key by tru))
+    =.  all  (~(put in all) our.bowl)
     =/  dat
       ^-  comets
-      %+  turn  ~(tap in cuz)
+      %+  turn  ~(tap in all)
       |=  who=@p
       ^-  [comet sponsor=(unit comet)]
-      :-  [who (de:ship:me who)]
+      :-  [who (de:ship:me who) (~(has in cuz) who)]
       =/  sax  (jael-saxo:scry who)
       ?~  sax  ~
       ?~  t.sax  ~
       :-  ~
-          [i.t.sax (de:ship:me i.t.sax)]
+          [i.t.sax (de:ship:me i.t.sax) (~(has in cuz) i.t.sax)]
     :+  ~  ~
     :-  %observatory-comets
     !>  dat

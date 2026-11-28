@@ -162,7 +162,10 @@ async function scryComets() {
 
     explorerState.cometSponsorshipGraph = buildCometSponsorshipGraph(await response.json());
     explorerState.cometNyms = indexCometNyms(explorerState.cometSponsorshipGraph);
-    explorerState.selectedCometPatp = explorerState.cometSponsorshipGraph[0]?.patp ?? null;
+    const ownPatp = explorerState.observatoryOur?.patp ?? our;
+    const selectable = explorerState.cometSponsorshipGraph.flatMap((comet) =>
+      comet.patp === ownPatp ? comet.sponsees : [comet]);
+    explorerState.selectedCometPatp = selectable[0]?.patp ?? null;
     explorerState.cometScryError = null;
     scryCometPeer(explorerState.selectedCometPatp);
     explorerState.cometRefreshState = 'success';
@@ -207,7 +210,7 @@ async function scryCometPeer(patp) {
   }
 }
 
-// A forest of { patp, nym, sponsees: [...] } nodes, including sponsors
+// A forest of { patp, nym, verified, sponsees: [...] } nodes, including sponsors
 // mentioned only as parents.  Index first so input order does not matter.
 function buildCometSponsorshipGraph(comets) {
   if (!Array.isArray(comets)) throw new Error('Expected an Observatory comets array');
@@ -219,9 +222,14 @@ function buildCometSponsorshipGraph(comets) {
       throw new Error('Expected a comet with a patp');
     }
     if (!nodes.has(comet.patp)) {
-      nodes.set(comet.patp, { patp: comet.patp, nym: comet.nym || '', sponsees: [] });
-    } else if (comet.nym) {
-      nodes.get(comet.patp).nym = comet.nym;
+      nodes.set(comet.patp, {
+        patp: comet.patp, nym: comet.nym || '', verified: comet.verified === true, sponsees: []
+      });
+    } else {
+      const node = nodes.get(comet.patp);
+      if (comet.nym) node.nym = comet.nym;
+      // A parent reference or trusted duplicate must not undo verification.
+      node.verified ||= comet.verified === true;
     }
     return nodes.get(comet.patp);
   }
@@ -3476,9 +3484,15 @@ function truncateCometPatp(patp) {
   return words.length > 1 ? `~${words[0]}_${words[words.length - 1]}` : patp;
 }
 
+function formatCometNym(nym, verified = false) {
+  if (!nym) return '';
+  return `${verified ? '.' : '..'}${nym.replace(/^\.+/, '')}`;
+}
+
 function truncateCometNym(nym) {
   const words = nym.replace(/^\.+/, '').split('.').filter(Boolean);
-  return words.length > 1 ? `..${words[0]}...${words[words.length - 1]}` : nym;
+  const prefix = nym.startsWith('..') ? '..' : '.';
+  return words.length > 1 ? `${prefix}${words[0]}...${words[words.length - 1]}` : nym;
 }
 
 function indexCometNyms(roots) {
@@ -3486,7 +3500,7 @@ function indexCometNyms(roots) {
   const pending = [...roots];
   while (pending.length) {
     const comet = pending.pop();
-    if (comet.nym) nyms.set(comet.patp, comet.nym);
+    if (comet.nym) nyms.set(comet.patp, formatCometNym(comet.nym, comet.verified));
     pending.push(...comet.sponsees);
   }
   return nyms;
@@ -3496,7 +3510,8 @@ function indexCometNyms(roots) {
 // Fall back to the patp until a nym is supplied by /our or /comets.
 function formatCometName(patp, state, truncated = false) {
   if (!patp) return '';
-  const nym = (state.observatoryOur?.patp === patp ? state.observatoryOur.nym : '') || state.cometNyms.get(patp);
+  const nym = (state.observatoryOur?.patp === patp
+    ? formatCometNym(state.observatoryOur.nym, state.observatoryOur.verified) : '') || state.cometNyms.get(patp);
   if (state.cometNameFormat === 'nym' && nym) return truncated ? truncateCometNym(nym) : nym;
   return truncated ? truncateCometPatp(patp) : patp;
 }
@@ -3849,6 +3864,7 @@ function layoutCometGraph(roots) {
 
 function CometNetworkGraph(state) {
   const overview = state.cometGraphZoom === 'overview';
+  const ownPatp = state.observatoryOur?.patp ?? our;
   const layout = cometGraphViewLayout(state.cometSponsorshipGraph, state.cometGraphZoom);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('data-render-key', 'comet-network:lines');
@@ -3860,26 +3876,28 @@ function CometNetworkGraph(state) {
     const line = document.createElementNS(svg.namespaceURI, 'path');
     line.setAttribute('data-render-key', `edge:${source.comet.patp}:${target.comet.patp}`);
     line.setAttribute('d', path);
-    line.setAttribute('class', `comet-network__edge${[source.comet.patp, target.comet.patp].includes(state.selectedCometPatp) ? ' comet-network__edge--selected' : ''}`);
+    line.setAttribute('class', `comet-network__edge${[source.comet.patp, target.comet.patp].includes(state.selectedCometPatp) ? ' comet-network__edge--selected' : ''}${target.comet.patp === ownPatp ? ' comet-network__edge--own' : ''}`);
     svg.append(line);
   }
   const plane = element('div', {
     key: 'comet-network:plane', className: 'comet-network__plane',
     attributes: { style: `width: ${layout.width}px; height: ${layout.height}px` }
   }, [svg, ...layout.nodes.map(({ comet, x, y, topLevel }) => {
-    const selected = comet.patp === state.selectedCometPatp;
+    const own = comet.patp === ownPatp;
+    const selected = !own && comet.patp === state.selectedCometPatp;
     return listen(element('button', {
       key: `comet-node:${comet.patp}`,
-      className: `comet-network__node${comet.sponsees.length ? ' comet-network__node--hub' : ''}${topLevel ? ' comet-network__node--top-level' : ''}${selected ? ' comet-network__node--selected' : ''}`,
+      className: `comet-network__node${comet.sponsees.length ? ' comet-network__node--hub' : ''}${topLevel ? ' comet-network__node--top-level' : ''}${selected ? ' comet-network__node--selected' : ''}${own ? ' comet-network__node--own' : ''}`,
       attributes: {
         type: 'button', title: formatCometName(comet.patp, state),
-        'aria-label': `Select ${formatCometName(comet.patp, state)}`, 'aria-pressed': String(selected),
+        'aria-label': `${own ? 'Your comet:' : 'Select'} ${formatCometName(comet.patp, state)}`,
+        'aria-pressed': String(selected), ...(own ? { disabled: '' } : {}),
         style: `left: ${x}px; top: ${y}px`
       }
     }, [
       element('span', { className: 'comet-network__circle', attributes: { 'aria-hidden': 'true' } }),
       (!overview || topLevel) && element('span', { className: 'comet-network__name', text: formatCometName(comet.patp, state, true) })
-    ]), 'click', () => selectComet(comet.patp));
+    ]), 'click', () => { if (!own) selectComet(comet.patp); });
   })]);
   const viewport = element('div', {
     key: 'comet-network', className: `comet-network${overview ? ' comet-network--overview' : ''}`,
@@ -4185,7 +4203,7 @@ function cometSearchMatches(query, state) {
   const pending = [...(state.cometSponsorshipGraph ?? [])];
   while (pending.length) {
     const comet = pending.pop();
-    add(comet.patp, comet.nym);
+    add(comet.patp, formatCometNym(comet.nym, comet.verified));
     pending.push(...comet.sponsees);
   }
   for (const [patp, nym] of state.cometNyms) add(patp, nym);
@@ -4195,7 +4213,8 @@ function cometSearchMatches(query, state) {
     add(peer.sponsor);
     add(peer.route?.lane?.ship);
   }
-  if (state.observatoryOur) add(state.observatoryOur.patp, state.observatoryOur.nym);
+  if (state.observatoryOur) add(state.observatoryOur.patp,
+    formatCometNym(state.observatoryOur.nym, state.observatoryOur.verified));
   const rank = (comet, format) => {
     if (wordQuery) return format === 'nym'
       ? cometNymWordRank(comet.nym, wordQuery) : Infinity;
