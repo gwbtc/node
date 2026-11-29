@@ -243,8 +243,11 @@ function render(root) {
 
   // Uninstall, for anything but mcp-server's own tools (REQUIRED_TOOLS).
   // A click on it must not open or close the row it sits in.
+  // TODO: uninstall mcpp-tool
+  // Hidden for now: requires %mcp-server changes
+  const SHOW_UNINSTALL = false;
   function deleteButton(kind, x) {
-    if (isRequired(kind, x)) return null;
+    if (!SHOW_UNINSTALL || isRequired(kind, x)) return null;
     const key = keyOf(kind, x);
     const what = KINDS[kind].deleteKind;
     return el('button', {
