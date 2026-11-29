@@ -451,7 +451,13 @@
 ::
 ++  on-leave  |=(* [~ this])
 ++  on-agent  |=(* [~ this])
-++  on-peek   |=(* ~)
+::  TODO: remove after deciding on a desk name
+::  used by fil/my-node/panels/mcp
+++  on-peek
+  |=  =path
+  ^-  (unit (unit cage))
+  ?.  ?=([%x %desk ~] path)  [~ ~]
+  ``json+!>(`json`s+q.byk.bowl)
 ::
 ++  on-fail
   |=  [=term =tang]
