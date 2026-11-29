@@ -72,25 +72,6 @@ const KINDS = [
 // Hourly limits offered for an app's alerts. 0 = no hourly limit.
 const CAPS = [10, 30, 60, 120, 300, 0];
 
-// DEMO: one made-up app under Notifications → Apps, to preview the list on a
-// ship where no app has sent an alert yet. Its controls change only this
-// page and are never sent to trunk. Set SHOW_DEMO_APP to false once real
-// apps show up, or delete this block and every line that mentions DEMO_APP.
-const SHOW_DEMO_APP = true;
-const DEMO_APP = {
-  // the same fields /~/scry/trunk/debug.json gives for a real app
-  id: 'grubbery/calendar',
-  name: 'calendar',
-  agent: 'grubbery',
-  allowed: true,
-  last: Date.now() - 12 * 60 * 1000,
-  hour: 3,
-  held: 0,
-  waiting: 1,
-  cap: 30,
-  demo: true
-};
-
 function renderNotifications(root) {
   let data = null; // debug.json
   const { sections, section, update, field, run, pageStatus, mount, reload } = createPanel(root, 'trunk');
@@ -122,7 +103,7 @@ function renderNotifications(root) {
   // --- Apps under Notifications (apps that send alerts) ---
 
   function buildSenders() {
-    const senders = [...(data.senders || []), ...(SHOW_DEMO_APP ? [DEMO_APP] : [])]
+    const senders = [...(data.senders || [])]
       .sort((a, b) => (b.last || 0) - (a.last || 0));
     if (!senders.length) return [el('p', { className: 'mn-empty' }, ['No app has sent an alert yet.'])];
     const rows = senders.map((x) => {
@@ -131,13 +112,6 @@ function renderNotifications(root) {
       const cap = el('select', { title: 'Most alerts an hour' },
         caps.map((n) => el('option', { value: String(n), selected: n === x.cap }, [n ? `${n} an hour` : 'No hourly limit'])));
       const save = () => {
-        if (x.demo) {
-          // DEMO: keep the change in the page only
-          DEMO_APP.allowed = allow.checked;
-          DEMO_APP.cap = Number(cap.value);
-          sections.kinds.status.set(`Demo app “${x.name}” changed in this page only; nothing was sent to trunk.`);
-          return reload();
-        }
         run('kinds', `Save ${x.name}`, () => act({ 'push-app': { id: x.id, allow: allow.checked, cap: Number(cap.value) } }));
       };
       allow.addEventListener('change', save);
@@ -151,10 +125,9 @@ function renderNotifications(root) {
       return el('tr', {}, [
         el('td', { className: 'mn-truncate', title: x.name }, [
           x.name,
-          x.demo && el('span', { className: 'mn-tag', title: 'An example app, not on this ship' }, ['demo']),
           x.agent !== x.name && el('span', { className: 'mn-field__hint' }, [`through ${x.agent}`])
         ]),
-        el('td', {}, [activity]),
+        el('td', { className: 'mn-apps__activity' }, [activity]),
         el('td', {}, [cap]),
         el('td', {}, [allow])
       ]);
@@ -171,10 +144,11 @@ function renderNotifications(root) {
 
   function buildDevices() {
     const out = [];
-    if (!data.devices.length) {
+    const devices = data.devices;
+    if (!devices.length) {
       out.push(el('p', { className: 'mn-empty' }, ['No devices yet.']));
     } else {
-      const rows = data.devices.map((d) => {
+      const rows = devices.map((d) => {
         const kind = d.platform === 'ios-gateway' ? 'iPhone' : 'Android';
         const okay = d.last && d.last.code >= 200 && d.last.code < 300;
         const result = d.last && el('span', { className: okay ? 'mn-ok' : 'mn-error' }, [
@@ -187,7 +161,7 @@ function renderNotifications(root) {
               `${kind} via ${d.host}${d.caps.length ? ` · understands ${d.caps.join(', ')}` : ''}`
             ])
           ]),
-          el('td', {}, [
+          el('td', { className: 'mn-devices__last' }, [
             d.sent ? `${d.sent.kind}, ${ago(d.sent.at)}` : 'none yet',
             result && ' · ',
             result
@@ -195,12 +169,11 @@ function renderNotifications(root) {
           el('td', { className: 'mn-actions' }, [
             el('button', {
               type: 'button',
-              onclick: () =>
-                run('devices', `Test ${d.id}`, async () => {
-                  await act({ 'push-test': { id: d.id, nonce: Math.random().toString(36).slice(2) } });
-                  // the result shows up in the device's "last push" a moment later
-                  setTimeout(reload, 2500);
-                })
+              onclick: () => run('devices', `Test ${d.id}`, async () => {
+                await act({ 'push-test': { id: d.id, nonce: Math.random().toString(36).slice(2) } });
+                // the result shows up in the device's "last push" a moment later
+                setTimeout(reload, 2500);
+              })
             }, ['Test']),
             el('button', {
               type: 'button',
@@ -213,8 +186,12 @@ function renderNotifications(root) {
           ])
         ]);
       });
-      out.push(el('table', { className: 'mn-table' }, [
-        el('thead', {}, [el('tr', {}, ['Device', 'Last push', ''].map((h) => el('th', {}, [h])))]),
+      out.push(el('table', { className: 'mn-table mn-devices' }, [
+        el('thead', {}, [el('tr', {}, [
+          el('th', {}, ['Device']),
+          el('th', { className: 'mn-devices__last' }, ['Last push']),
+          el('th', {}, [''])
+        ])]),
         el('tbody', {}, rows)
       ]));
     }
@@ -227,7 +204,7 @@ function renderNotifications(root) {
     return out;
   }
 
-  // --- Status and recent activity ---
+  // --- Status ---
 
   function buildStatus() {
     const noDevices = !data.devices.length;
@@ -244,18 +221,7 @@ function renderNotifications(root) {
       ...rows.map(([label, value, good]) =>
         field(label, null, [
           el('span', { className: good === undefined ? 'mn-value' : good ? 'mn-value mn-ok' : 'mn-value mn-error' }, [value])
-        ])),
-      el('div', { className: 'mn-field mn-field--stacked' }, [
-        el('div', { className: 'mn-field__label' }, ['Recent activity']),
-        data.log.length
-          // more than 10 entries: the log scrolls inside the card, 10 lines tall
-          ? el('ol', { className: data.log.length > 10 ? 'mn-log mn-log--scroll' : 'mn-log' }, data.log.map((n) =>
-              el('li', {}, [
-                el('time', { title: new Date(n.at).toLocaleString() }, [ago(n.at)]),
-                el('span', {}, [n.what])
-              ])))
-          : el('p', { className: 'mn-hint' }, ['Nothing yet.'])
-      ])
+        ]))
     ];
   }
 
@@ -270,10 +236,9 @@ function renderNotifications(root) {
     }
     pageStatus.set('');
     // times are shown relative, so key on how they read now
-    update('kinds', [data.kinds, data.senders, (data.senders || []).map((x) => x.last && ago(x.last)),
-      SHOW_DEMO_APP && [DEMO_APP.allowed, DEMO_APP.cap, ago(DEMO_APP.last)]], buildKinds, force);
+    update('kinds', [data.kinds, data.senders, (data.senders || []).map((x) => x.last && ago(x.last))], buildKinds, force);
     update('devices', [data.devices, data.drops, data.devices.map((d) => d.sent && ago(d.sent.at))], buildDevices, force);
-    update('status', [data.apps, data.watches, data.badge, data.wire, data.log, data.log.map((n) => ago(n.at))], buildStatus, force);
+    update('status', [data.apps, data.watches, data.badge, data.wire], buildStatus, force);
   }
 
   mount([
@@ -287,30 +252,19 @@ function renderNotifications(root) {
     ]),
     section('status', 'Status', [
       'What trunk needs in order to send notifications, for working out why they are not arriving.',
-      'Messages and Reads are trunk’s feeds from Tlon’s activity app. They only need to be live while a device is registered. Recent activity lists trunk’s latest decisions and failures, newest first.'
+      'Messages and Reads are trunk’s feeds from Tlon’s activity app. They only need to be live while a device is registered.'
     ])
   ], load);
 }
 
 // --- Calls tab ---
 
-// DEMO: one made-up app under Calls → Apps, to preview the list on
-// a ship where no app has asked to host calls yet. Its switch changes only
-// this page and is never sent to trunk. Set SHOW_DEMO_HOST to false once
-// real apps show up, or delete this block and every line that mentions
-// DEMO_HOST.
-const SHOW_DEMO_HOST = true;
-const DEMO_HOST = {
-  // the same fields /~/scry/trunk/guests.json gives for a real app
-  agent: 'grubbery/calendar',
-  allowed: true,
-  rooms: ['standup-0v3a2', 'e-3fa9'],
-  demo: true
-};
-
 function renderCalls(root) {
   let policy = null; // policy.json
   const { sections, section, update, field, run, pageStatus, mount } = createPanel(root, 'trunk');
+  // phone width: each ship list folds behind its chevron instead of
+  // scrolling; kept across reloads, and a list past 5 ships starts folded
+  const shipsOpen = {};
 
   // --- Calls: who may ring us ---
 
@@ -339,26 +293,51 @@ function renderCalls(root) {
       if (ships.includes(ship)) return refuse(`${ship} is already ${label.toLowerCase()}.`);
       run('calls', `${label}: add ${ship}`, () => act({ [addAction]: ship }));
     };
-    return el('div', { className: 'mn-field mn-field--stacked' }, [
-      el('div', { className: 'mn-field__label' }, [
-        label,
-        el('span', { className: 'mn-field__hint' }, [hint])
-      ]),
-      el('div', { className: 'mn-chips' },
-        ships.length
-          ? ships.map((ship) =>
-              el('span', { className: 'mn-chip' }, [
-                el('span', { className: 'mn-chip__name', title: ship }, [ship]),
-                el('button', {
-                  type: 'button',
-                  title: `${removeLabel} ${ship}`,
-                  'aria-label': `${removeLabel} ${ship}`,
-                  onclick: () => run('calls', `${removeLabel} ${ship}`, () => act({ [removeAction]: ship }))
-                }, ['×'])
-              ]))
-          : [el('span', { className: 'mn-hint' }, ['None'])]),
-      el('form', { className: 'mn-row', onsubmit: add }, [input, el('button', { type: 'submit' }, ['Add'])])
+    // the ships as a table, like the Apps list; past 5 rows it scrolls
+    // inside the card under a pinned heading. At phone width it never
+    // scrolls: the chevron in the heading folds it away instead.
+    const open = shipsOpen[label] ?? ships.length <= 5;
+    const toggle = el('button', {
+      type: 'button',
+      className: 'mn-collapse mn-ships__toggle',
+      'aria-expanded': String(open),
+      'aria-label': `${open ? 'Hide' : 'Show'} ${label.toLowerCase()} ships`,
+      onclick: () => {
+        const now = !(shipsOpen[label] ?? ships.length <= 5);
+        shipsOpen[label] = now;
+        wrap.classList.toggle('mn-ships--closed', !now);
+        toggle.setAttribute('aria-expanded', String(now));
+        toggle.setAttribute('aria-label', `${now ? 'Hide' : 'Show'} ${label.toLowerCase()} ships`);
+      }
+    }, [el('span', { className: 'mn-collapse__icon', 'aria-hidden': 'true' })]);
+    const table = ships.length && el('table', { className: 'mn-table' }, [
+      el('thead', {}, [el('tr', {}, [el('th', {}, [`${label} ships · ${ships.length}`]), el('th', { className: 'mn-actions' }, [toggle])])]),
+      el('tbody', {}, ships.map((ship) =>
+        el('tr', {}, [
+          el('td', { className: 'mn-truncate', title: ship }, [ship]),
+          el('td', { className: 'mn-actions' }, [
+            el('button', {
+              type: 'button',
+              className: 'mn-button--danger',
+              'aria-label': `${removeLabel} ${ship}`,
+              onclick: () => run('calls', `${removeLabel} ${ship}`, () => act({ [removeAction]: ship }))
+            }, [removeLabel])
+          ])
+        ])))
     ]);
+    const wrap = table && el('div', {
+      className: ['mn-ships', ships.length > 5 && 'mn-scroll', !open && 'mn-ships--closed'].filter(Boolean).join(' ')
+    }, [table]);
+    return [
+      el('div', { className: 'mn-field mn-field--stacked' }, [
+        el('div', { className: 'mn-field__label' }, [
+          label,
+          el('span', { className: 'mn-field__hint' }, [hint])
+        ]),
+        el('form', { className: 'mn-row', onsubmit: add }, [input, el('button', { type: 'submit' }, ['Add'])])
+      ]),
+      table ? wrap : el('p', { className: 'mn-empty mn-ships' }, [`No ${label.toLowerCase()} ships.`])
+    ];
   }
 
   function buildCalls() {
@@ -374,9 +353,9 @@ function renderCalls(root) {
       field('Who can call you', 'Set for every device and app.', [mode], 'mn-trunk-call-mode'),
       // the Allowed list only matters with "Only allowed ships", so it shows
       // only then; trunk keeps its ships while it is hidden
-      policy.mode === 'allow' && shipList('Allowed', 'Only these ships can ring you.',
-        sorted(policy.allow), 'allow', 'unallow', 'Remove'),
-      shipList('Blocked', 'Can’t call you or join your party lines. Chats aren’t affected.',
+      ...(policy.mode === 'allow' ? shipList('Allowed', 'Only these ships can ring you.',
+        sorted(policy.allow), 'allow', 'unallow', 'Remove') : []),
+      ...shipList('Blocked', 'Can’t call you or join your party lines. Chats aren’t affected.',
         sorted(policy.block), 'block', 'unblock', 'Unblock'),
       // apps that host calls, from guests.json, under their own heading as
       // Notifications has its Apps
@@ -437,7 +416,7 @@ function renderCalls(root) {
     titleRow,
     groupRow,
     field('Guests may speak', 'Off, they can only watch and listen.', [speakBox], speakBox.id),
-    field('Permanent link name', 'Leave empty for an invite that expires. A name such as groundwire-standup makes a permanent link with no seat limit: lower case letters, digits and hyphens, starting with a letter.', [codeInput], codeInput.id),
+    field('Permanent link name', 'Leave empty for an invite that expires. A name such as groundwire-standup makes a permanent link with no seat limit.', [codeInput], codeInput.id),
     tailRow,
     usesRow,
     ttlRow,
@@ -692,7 +671,7 @@ function renderCalls(root) {
 
   function buildHosts() {
     const out = [];
-    const apps = [...guests.apps, ...(SHOW_DEMO_HOST ? [DEMO_HOST] : [])]
+    const apps = [...guests.apps]
       .sort((a, b) => a.agent.localeCompare(b.agent));
     if (!apps.length) out.push(el('p', { className: 'mn-empty' }, ['No app has asked to host calls.']));
     for (const a of apps) {
@@ -707,12 +686,6 @@ function renderCalls(root) {
         checked: !!a.allowed,
         onchange: (e) => {
           const allow = e.target.checked;
-          if (a.demo) {
-            // DEMO: keep the change in the page only
-            DEMO_HOST.allowed = allow;
-            sections.calls.status.set(`Demo app “${name}” changed in this page only; nothing was sent to trunk.`);
-            return;
-          }
           run('calls', `${allow ? 'Let' : 'Stop'} ${name} host calls`, async () => {
             // an app's links need this ship's address: this page's, if public
             if (allow && !guests.origin && publicHere) await act({ 'set-origin': location.origin });
@@ -720,10 +693,7 @@ function renderCalls(root) {
           });
         }
       });
-      const label = a.demo
-        ? el('span', {}, [name, el('span', { className: 'mn-tag', title: 'An example app, not on this ship' }, ['demo'])])
-        : name;
-      out.push(field(label, n ? `${n} room${n === 1 ? '' : 's'} open` : 'no rooms open', [box], id));
+      out.push(field(name, n ? `${n} room${n === 1 ? '' : 's'} open` : 'no rooms open', [box], id));
     }
 
     return out;
@@ -785,7 +755,7 @@ function renderCalls(root) {
     } catch (err) {
       guestsError = `Could not load guest links and apps — ${err.message}. This needs trunk wire 16 or later.`;
     }
-    update('calls', [policy, guests && guests.apps, guests && guests.origin, SHOW_DEMO_HOST && DEMO_HOST.allowed, guestsError], buildCalls, force);
+    update('calls', [policy, guests && guests.apps, guests && guests.origin, guestsError], buildCalls, force);
     if (guestsError) {
       for (const name of ['guests', 'origin']) {
         sections[name].body.replaceChildren(el('p', { className: 'mn-empty mn-error' }, [guestsError]));
