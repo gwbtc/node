@@ -39,6 +39,7 @@ body[data-active-panel="s3"] .mn-panel[data-panel="s3"],
 body[data-active-panel="notifications"] .mn-panel[data-panel="notifications"],
 body[data-active-panel="calls"] .mn-panel[data-panel="calls"],
 body[data-active-panel="armillary"] .mn-panel[data-panel="armillary"],
+body[data-active-panel="wallet"] .mn-panel[data-panel="wallet"],
 body[data-active-panel="mcp-tools"] .mn-panel[data-panel="mcp-tools"] {
   display: block;
 }
@@ -105,6 +106,7 @@ body[data-active-panel="mcp-tools"] .mn-panel[data-panel="mcp-tools"] {
 .mn-card {
   border: 1px solid var(--ui-border);
   background: var(--ui-surface);
+  scroll-margin-top: 16px;
 }
 
 .mn-card + .mn-card {
@@ -176,6 +178,11 @@ body[data-active-panel="mcp-tools"] .mn-panel[data-panel="mcp-tools"] {
 
 .mn-wrap {
   overflow-wrap: anywhere;
+}
+
+/* A value that copies itself when clicked */
+.mn-copyable {
+  cursor: pointer;
 }
 
 /* Long names end in "…" (full text in title); two in a row share the width */
@@ -299,19 +306,6 @@ td.mn-truncate:has(~ td.mn-truncate) {
   margin-top: 0;
 }
 
-/* e.g. "demo" */
-.mn-tag {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 5px;
-  border: 1px solid var(--ui-button-border);
-  color: var(--ui-accent);
-  font: 600 0.6rem/1.3 var(--ui-mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  vertical-align: 1px;
-}
-
 /* Controls */
 
 [data-view="my-node"] label,
@@ -340,6 +334,12 @@ td.mn-truncate:has(~ td.mn-truncate) {
 
 [data-view="my-node"] :is(input[type="text"], input[type="url"], input[type="search"]) {
   width: 28ch;
+}
+
+/* a recipient address shows whole: taproot is 62 characters */
+[data-view="my-node"] input.mn-wal-address {
+  width: 66ch;
+  max-width: 100%;
 }
 
 /* dropdown arrow */
@@ -379,6 +379,7 @@ td.mn-truncate:has(~ td.mn-truncate) {
 
 [data-view="my-node"] :is(input, select, textarea)[aria-invalid="true"] {
   border-color: var(--ui-alert);
+  background: var(--ui-alert-bg);
 }
 
 [data-view="my-node"] select:disabled {
@@ -557,21 +558,13 @@ p.mn-empty.mn-ships {
   transform: rotate(-45deg);
 }
 
-/* Scrolling lists: 5 rows by default, log 10 entries */
-
-.mn-scroll,
-.mn-log--scroll {
-  scrollbar-color: var(--ui-scrollbar) transparent;
-}
-
-.mn-scroll,
-.mn-log--scroll {
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-}
+/* Scrolling lists: 5 rows by default */
 
 .mn-scroll {
   max-height: var(--mn-scroll-height, 17rem);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--ui-scrollbar) transparent;
 }
 
 .mn-scroll thead th {
@@ -580,11 +573,6 @@ p.mn-empty.mn-ships {
   z-index: 1;
   background: var(--ui-surface);
   box-shadow: inset 0 -1px 0 var(--ui-border);
-}
-
-.mn-log--scroll {
-  max-height: calc(10 * 1.45em + 9 * 6px);
-  padding-right: 8px;
 }
 
 /* Help and collapse buttons */
@@ -773,6 +761,15 @@ p.mn-empty.mn-ships {
   line-height: 1.4;
 }
 
+.mn-jump {
+  color: var(--ui-accent);
+  text-decoration: none;
+}
+
+.mn-jump:hover {
+  text-decoration: underline;
+}
+
 .mn-field__hint {
   display: block;
   margin-top: 3px;
@@ -785,6 +782,25 @@ p.mn-empty.mn-ships {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* a long value shrinks and is cut with … before its buttons do */
+/* MCP access: label, the url + cookie line with its warning, buttons */
+.mn-access {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.mn-access__value {
+  min-width: 0;
+}
+
+.mn-access__value .mn-value {
+  display: block;
+  text-align: left;
+}
+
+.mn-access__value .mn-field__hint {
+  margin: 3px 0 0;
 }
 
 .mn-value {
@@ -875,6 +891,45 @@ p.mn-empty.mn-ships {
   margin-top: 6px;
 }
 
+/* Wallet's review pop-up: wider, scrolls inside, and dims the page
+   behind it only slightly */
+.mn-dialog--wide {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 4px 0 0;
+}
+
+.mn-dialog--wide::backdrop {
+  background: rgb(4 6 9 / 40%);
+}
+
+/* no rule above the pop-up's first heading */
+.mn-dialog--wide .mn-subhead:first-child {
+  border-top: 0;
+}
+
+/* the status, left of the buttons on their row */
+.mn-dialog__status {
+  flex: 1 1 14ch;
+  margin: 0;
+  text-align: left;
+}
+
+/* Wallet: coins table */
+/* Coins: --view is Coin, Account, Address, Label, Confirmed, Amount;
+   --pick is Box, Coin, Address, Label, Confirmed, Amount */
+.mn-coins--pick :is(td, th):first-child {
+  width: 1px;
+  padding-right: 0;
+}
+
+.mn-coins--view td:nth-child(2),
+.mn-coins td:nth-child(5),
+.mn-coins td:nth-child(6) {
+  white-space: nowrap;
+}
+
 /* Upload: drop area, name, button */
 
 .mn-upload {
@@ -933,28 +988,6 @@ p.mn-empty.mn-ships {
 
 [data-view="my-node"] .mn-upload .mn-row input[type="text"] {
   flex: 1;
-}
-
-/* Activity log */
-
-.mn-log {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font: 0.72rem/1.45 var(--ui-mono);
-}
-
-.mn-log li {
-  display: grid;
-  grid-template-columns: 10ch minmax(0, 1fr);
-  gap: 12px;
-  color: var(--ui-secondary);
-}
-
-.mn-log time {
-  color: var(--ui-muted);
 }
 
 /* Status lines, empty takes no space */
@@ -1078,6 +1111,81 @@ p.mn-empty.mn-ships {
   overflow-wrap: anywhere;
 }
 
+/* Wallet tab: the wallet picker above the cards */
+
+.mn-wal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.mn-wal-bar[hidden] {
+  display: none;
+}
+
+.mn-wal-bar__label {
+  color: var(--ui-accent);
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* Wallet pop-up: the signed transaction's hex, wrapped in full */
+
+.mn-hex {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-input);
+  color: var(--ui-text);
+  font: 0.72rem/1.5 var(--ui-mono);
+  word-break: break-all;
+  user-select: all;
+}
+
+/* Wallet pop-up: each input and output in its own box */
+
+.mn-io-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 4px;
+}
+
+.mn-io {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-raised);
+  font: 0.72rem/1.5 var(--ui-mono);
+  min-width: 0;
+}
+
+.mn-io__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mn-io__name {
+  color: var(--ui-muted);
+}
+
+.mn-io__amount {
+  color: var(--ui-text);
+  white-space: nowrap;
+}
+
+.mn-io__address {
+  color: var(--ui-secondary);
+  overflow-wrap: anywhere;
+}
+
 /* Result colours: last, so they win */
 
 .mn-error {
@@ -1086,59 +1194,6 @@ p.mn-empty.mn-ships {
 
 .mn-ok {
   color: var(--ui-ok);
-}
-
-/* Add MCP tools: repeatable input rows */
-
-.mn-repeat-wrap,
-.mn-repeat {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
-.mn-repeat:empty {
-  display: none;
-}
-
-[data-view="my-node"] .mn-repeat .mn-row input[type="text"] {
-  width: 18ch;
-}
-
-[data-view="my-node"] .mn-repeat .mn-repeat__desc {
-  width: 32ch;
-}
-
-[data-view="my-node"] .mn-repeat__remove {
-  min-width: 0;
-  padding: 5px 8px;
-  color: var(--ui-muted);
-}
-
-/* .hoon file drop and preview */
-.mn-hoon {
-  display: grid;
-  gap: 8px;
-}
-
-.mn-hoon .mn-disclosure > summary {
-  color: var(--ui-muted);
-  font: 0.72rem/1.4 var(--ui-mono);
-}
-
-.mn-code {
-  max-height: 20rem;
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  overflow: hidden auto;
-  border: 1px solid var(--ui-border);
-  color: var(--ui-secondary);
-  background: var(--ui-input);
-  font: 0.72rem/1.5 var(--ui-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 2;
-  scrollbar-color: var(--ui-scrollbar) transparent;
 }
 
 /* Narrow screens */
@@ -1156,13 +1211,23 @@ p.mn-empty.mn-ships {
   }
 
   /* a row with a text box: the label above, the box and its buttons below */
-  .mn-field:has(> .mn-field__control :is(input[type="text"], input[type="url"], input[type="password"], input[type="search"], select)) {
+  .mn-access,
+  .mn-field:has(> .mn-field__control :is(input[type="text"], input[type="url"], input[type="password"], input[type="search"], input[type="number"], select)) {
     grid-template-columns: minmax(0, 1fr);
   }
 
   [data-view="my-node"] :is(input[type="text"], input[type="url"], input[type="password"], input[type="search"], select) {
     width: 100%;
     font-size: 0.875rem;
+  }
+
+  /* a recipient address gets its own line, amount and Add below */
+  .mn-field__control:has(> .mn-wal-address) {
+    flex-wrap: wrap;
+  }
+
+  [data-view="my-node"] input.mn-wal-address {
+    flex: 1 0 100%;
   }
 
   .mn-row,
@@ -1191,10 +1256,6 @@ p.mn-empty.mn-ships {
   /* buttons sit at the right */
   .mn-row {
     justify-content: flex-end;
-  }
-
-  .mn-repeat-wrap > button {
-    justify-self: end;
   }
 
   /* Allowed / Blocked ships: no scrolling, the chevron folds the list */
@@ -1239,6 +1300,46 @@ p.mn-empty.mn-ships {
     grid-column: 1 / -1;
     max-width: none;
   }
+
+  /* Wallet coins: one small card each. --view: coin, amount | account,
+     confirmed | address, label. --pick: box | coin, amount | address,
+     confirmed | label */
+  .mn-coins thead {
+    display: none;
+  }
+
+  .mn-coins tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--ui-border);
+  }
+
+  .mn-coins td,
+  .mn-coins td.mn-truncate {
+    display: block;
+    width: auto;
+    max-width: none;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .mn-coins--view tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .mn-coins--view td:nth-child(1) { grid-area: 1 / 1; }
+  .mn-coins--view td:nth-child(6) { grid-area: 1 / 2; text-align: right; }
+  .mn-coins--view td:nth-child(2) { grid-area: 2 / 1; color: var(--ui-muted); }
+  .mn-coins--view td:nth-child(5) { grid-area: 2 / 2; text-align: right; color: var(--ui-muted); }
+  .mn-coins--view td:nth-child(3) { grid-area: 3 / 1; }
+  .mn-coins--view td:nth-child(4) { grid-area: 3 / 2; text-align: right; color: var(--ui-muted); }
+
+  .mn-coins--pick td:nth-child(1) { grid-area: 1 / 1 / 4 / 2; width: auto; }
+  .mn-coins--pick td:nth-child(2) { grid-area: 1 / 2; }
+  .mn-coins--pick td:nth-child(6) { grid-area: 1 / 3; text-align: right; }
+  .mn-coins--pick td:nth-child(3) { grid-area: 2 / 2; }
+  .mn-coins--pick td:nth-child(5) { grid-area: 2 / 3; text-align: right; color: var(--ui-muted); }
+  .mn-coins--pick td:nth-child(4) { grid-area: 3 / 2 / 4 / 4; color: var(--ui-muted); }
 }
 
 /* Reduced motion */

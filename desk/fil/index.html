@@ -1,5 +1,7 @@
 <html>
   <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="/utilities/style.css">
     <link rel="stylesheet" href="/utilities/explorer/explorer.css">
     <script type="module" src="/utilities/explorer/explorer.js"></script>
@@ -18,12 +20,14 @@
           <a href="?tab=notifications">Notifications</a>
           <a href="?tab=calls">Calls</a>
           <a href="?tab=armillary">Armillary</a>
+          <a href="?tab=wallet">Wallet</a>
           <a href="?tab=mcp-tools">MCP Tools</a>
         </nav>
         <section class="mn-panel" data-panel="s3"></section>
         <section class="mn-panel" data-panel="notifications"></section>
         <section class="mn-panel" data-panel="calls"></section>
         <section class="mn-panel" data-panel="armillary"></section>
+        <section class="mn-panel" data-panel="wallet"></section>
         <section class="mn-panel" data-panel="mcp-tools"></section>
       </section>
     </main>
@@ -90,9 +94,10 @@
       import { notifications, calls } from '/utilities/my-node/panels/trunk.js';
       import * as mcp from '/utilities/my-node/panels/mcp.js';
       import * as armillary from '/utilities/my-node/panels/armillary.js';
+      import * as wallet from '/utilities/my-node/panels/wallet.js';
       import { el } from '/utilities/my-node/lib.js';
 
-      const panels = { s3, notifications, calls, armillary, 'mcp-tools': mcp };
+      const panels = { s3, notifications, calls, armillary, wallet, 'mcp-tools': mcp };
 
       for (const root of document.querySelectorAll('.mn-panel[data-panel]')) {
         const name = root.dataset.panel;
