@@ -21,7 +21,7 @@
 // The two are separate settings: a ship can buy from one ship and serve
 // others.
 
-import { scry, el, createPanel, confirmDialog, copyText, attachShipFormatter, parseShip } from '../lib.js';
+import { el, createPanel, confirmDialog, copyText, attachShipFormatter, parseShip } from '../lib.js';
 
 // --- Armillary's API ---
 
@@ -74,7 +74,6 @@ function render(root) {
 
   const api = http;
   let self = ''; // this ship, from GET /account
-  let partyLine = ''; // trunk's public address, offered as a shortcut
   const data = { settings: null, providers: null, catalog: null, suggested: null, brave: null, account: null, keys: null, inference: null };
   let shownSecret = null; // { name, secret } of a key just made, shown once
 
@@ -140,8 +139,8 @@ function render(root) {
   const readTab = () => { try { return localStorage.getItem(TAB_KEY); } catch { return null; } };
   const saveTab = (name) => { try { localStorage.setItem(TAB_KEY, name); } catch { /* not remembered */ } };
   const TABS = [
-    ['vendor', 'Vendor', 'Where this ship’s apps buy inference'],
-    ['provider', 'Provider', 'Serving inference from this ship’s own provider keys']
+    ['vendor', 'Get models', 'Where this ship’s apps buy inference'],
+    ['provider', 'Serve models', 'Serving inference from this ship’s own provider keys']
   ];
   const tabs = {};
   const tabPanels = {};
@@ -263,8 +262,20 @@ function render(root) {
 
   // --- Run your own inference ---
 
-  function step(done, label, hint, control) {
-    return field(label, hint, [done ? el('span', { className: 'mn-ok' }, ['Done']) : control || el('span', { className: 'mn-hint' }, ['To do'])]);
+  function step(done, label, hint, target) {
+    const link = el('a', { href: '#', className: 'mn-jump', onclick: (e) => { e.preventDefault(); jumpTo(target); } }, [label]);
+    return field(link, hint, [done ? el('span', { className: 'mn-ok' }, ['Done']) : el('span', { className: 'mn-hint' }, ['To do'])]);
+  }
+
+  // open the tab holding a card, unfold it and scroll to it
+  function jumpTo(name, focus) {
+    const { card, fold } = sections[name];
+    const panel = Object.entries(tabPanels).find(([, p]) => p.contains(card));
+    if (panel) showTab(panel[0], true);
+    fold.set(false);
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    (focus || card).scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    focus?.focus({ preventScroll: true });
   }
 
   // shown until a provider has a model switched on
@@ -277,8 +288,9 @@ function render(root) {
           ? 'Talon and Orrery on this ship will run on your own provider keys.'
           : `This ship’s own apps use it once ${self || 'this ship'} is the vendor, under Vendor.`
       ]),
-      step(providers > 0, '1. Add a provider', providers ? `${providers} connected` : 'Under Providers below.'),
-      step(models > 0, '2. Switch on models', models ? `${models} switched on` : 'Under Models below.')
+      step(providers > 0, '1. Add a provider', providers ? `${providers} connected` : 'Under Providers below.', 'providers'),
+      // once models are on, the next thing is picking which ones apps use
+      step(models > 0, '2. Switch on models', models ? `${models} switched on` : 'Under Models below.', models ? 'suggested' : 'models')
     ];
   }
 
@@ -333,7 +345,7 @@ function render(root) {
         ])
       ]);
     });
-    return [...(rows.length ? rows : [el('p', { className: 'mn-empty' }, ['No providers yet.'])]), addProviderForm];
+    return [...rows, addProviderForm];
   }
 
   const kindSelect = el('select', { id: 'mn-arm-kind' }, [
@@ -443,8 +455,7 @@ function render(root) {
         el('div', { className: 'mn-field__control' }, [input, el('button', { type: 'submit' }, ['Save'])])
       ]),
       el('div', { className: 'mn-card__body mn-row' }, [
-        el('button', { type: 'button', onclick: fill(location.origin) }, ['Use this page’s address']),
-        partyLine && partyLine !== data.settings.public_url && el('button', { type: 'button', onclick: fill(partyLine) }, ['Same as Party line'])
+        el('button', { type: 'button', onclick: fill(location.origin) }, ['Use current address'])
       ])
     ];
   }
@@ -674,7 +685,6 @@ function render(root) {
     if (data.account.self) self = data.account.self;
     // 404 "no key yet" is normal
     data.inference = obj(await get('/inference').catch(() => null), 'base_url');
-    try { partyLine = (await scry('trunk', '/guests')).origin || ''; } catch { partyLine = ''; }
 
     update('status', [data.inference, data.account, data.brave?.key_set, enabledModels().length], buildStatus, force);
     update('setup', [self], buildSetup, force);
@@ -685,7 +695,7 @@ function render(root) {
     update('providers', [data.providers, data.catalog.map((r) => r.provider)], buildProviders, force);
     showModels(force);
     if (data.brave) update('brave', [data.brave], buildBrave, force);
-    update('address', [data.settings.public_url, partyLine], buildAddress, force);
+    update('address', [data.settings.public_url], buildAddress, force);
     if (data.suggested) update('suggested', [data.suggested, enabledModels().map((r) => r.id)], buildSuggested, force);
     layout();
   }
@@ -711,24 +721,24 @@ function render(root) {
   }
 
   mount([
-    section('status', 'Status', 'What apps such as Talon and Orrery get from Armillary right now.'),
+    section('status', 'Status', 'What apps on your ship such as Talon and Orrery get from Armillary right now.'),
     section('setup', 'Set up Armillary', [
       'Buy from another ship: enter a vendor, such as ~nisfeb. This ship’s apps buy inference from it with a prepaid balance, topped up by card or bitcoin in Talon or on Armillary’s page.',
-      'Be your own provider: enter this ship’s own name. Its apps then run on provider keys you add here, such as OpenRouter or a GPU at home, and its own use can be free.',
-      'Neither sets up selling to other ships. That needs a provider here, then plans and payments on Armillary’s page, and you can do it whichever vendor this ship uses.'
+      'Be your own provider: enter your ship’s name. Apps then run on provider keys you add here, such as OpenRouter or a GPU at home, and its own use can be free.',
+      'It does not provide you with a seller set up. Plans and payments can be set and managed on Armillary’s page.'
     ]),
     tabBar,
     tabPanel('vendor', [
-      section('vendor', 'Vendor and keys', 'The ship this one buys inference from, and the keys apps use.'),
+      section('vendor', 'Vendor and keys', 'The ship you buy inference from, and the keys apps use.'),
       section('vsuggested', 'Suggested by your vendor', 'The model your vendor picked for each kind of work. Apps on this ship use them.')
     ]),
     tabPanel('provider', [
       section('own', 'Run your own inference', 'Get this ship ready to serve inference from your own provider keys.'),
-      section('free', 'Own use', 'This ship is its own vendor, so its own apps can use its models without a balance.'),
+      section('free', 'Own use', 'This ship is its own vendor, so apps on your ship can use models without a balance.'),
       section('providers', 'Providers', 'The model services this ship has keys for: OpenRouter, or any OpenAI-compatible server.'),
-      section('models', 'Models', 'Models imported from the providers. Only switched-on ones can be used.', [modelFilter]),
-      section('brave', 'Web search', 'A Brave Search key gives apps web search. It never leaves this ship.'),
-      section('address', 'Public address', 'Where apps on other devices reach this ship. Party line keeps its own copy of the address.'),
+      section('models', 'Models', 'Models imported from the providers. Only switched-on models can be used.', [modelFilter]),
+      section('brave', 'Web search', 'A Brave Search key lets apps search the web. If you provide models to other ships, their searches also go through your key. Brave sees them as yours.'),
+      section('address', 'Public address', 'Where apps on other devices reach this ship.'),
       section('suggested', 'Suggested models', 'Which model apps use for each kind of work. Customers of this ship get them too.')
     ])
   ], load, poll);
