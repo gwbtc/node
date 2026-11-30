@@ -20,6 +20,8 @@
       blacklist-cleanup-interval=@dr
       filter-cache-range=@ud
       block-cache-range=@ud
+      mempool-cleanup-interval=@dr
+      mempool-expiry-duration=@dr
       mempool-max-txs=@ud
   ==
 ::
@@ -48,8 +50,8 @@
       [%block-by-height p=block-by-height:update]
       [%transaction p=transaction:update]
       [%mempool p=mempool:update]
-      [%mempool-by-wtxid p=mempool-by-wtxid:update]
-      [%mempool-by-script-hash p=mempool:update]
+      :: [%mempool-by-wtxid p=mempool-by-wtxid:update]
+      :: [%mempool-by-script-hash p=mempool:update]
       [%peers p=peers:update]
       [%addresses p=addresses:update]
       [%blacklist p=blacklist:update]
@@ -141,14 +143,9 @@
     ==
   ::
   +$  mempool
-    $%  [%all =mempool]
+    $%  [%all =^mempool]
         [%put =wtxid =mempool-entry]
-        [%del =wtxid]
-    ==
-  ::
-  +$  mempool-by-wtxid
-    $%  [%put mempool-entry]
-        [%del ~]
+        [%del dels=(set [=wtxid reason=?(%evicted %confirmed)])]
     ==
   ::
   +$  peers
@@ -231,6 +228,7 @@
 +$  mempool  (map wtxid mempool-entry)
 +$  mempool-entry
   $:  =time
+      =weight
       =transaction
   ==
 ::

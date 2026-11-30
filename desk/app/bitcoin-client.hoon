@@ -74,6 +74,8 @@
       =filter-cache
       =block-headers
       =block-cache
+      activate-mempool=?
+      next-mempool-timer=time
       =mempool
   ==
 ::
@@ -225,6 +227,7 @@
     ~&   >   [%priority-peers get-priority-peer-count]
     ~&  >>   [%filter-cache ~(wyt in filter-cache)]
     ~&  >>   [%block-cache ~(wyt in block-cache)]
+    ~&  >>>  [%mempool activate-mempool ~(wyt in mempool)]
     cor
   ::
   ?:  ?=(%bitcoin-client-connect-peer mak)          :: TODO: remove this once the boot script no longer needs it
@@ -755,26 +758,12 @@
     :~  [%getdata [%msg-witness-block haz] ~]
     ==
   ::
-      [%mempool ~]                          :: NOTE: kick if mempool is disabled
+      [%mempool ~]
+    ?.  activate-mempool  !!
     %-  emit
-    %-  res:(mempool make-update ~^src.bowl)
+    %-  res:~(mempool make-update ~^src.bowl)
     :-  %all
         mempool
-  ::
-      [%mempool %wtxid wtxid=@ta ~]         :: NOTE: kick if mempool is disabled
-    =/  wtx  (slav %ux wtxid.poe)
-    =/  mem  (~(get by mempool) wtx)
-    ?~  mem  cor
-    %-  emil
-    %-  ~(res ~(mempool-by-wtxid make-update ~^src.bowl) wtx)
-    :-  %put
-        mem
-  ::
-      [%mempool %script-hash script-hash=@ta ~]   :: NOTE: kick if mempool is disabled
-
-    cor
-    :: NOTE: implement /mempool/script-hash watch
-
   ::
       [%peers ~]
     %-  emit
@@ -1008,6 +997,28 @@
     %-  emil
         caz
   ::
+      [%timer %mempool-cleanup ~]
+    =^  del  mempool
+      %-  ~(rep by mempool)
+      |=  $:  [key=wtxid val=mempool-entry]
+              del=(set [wtxid %evicted])
+              acc=^mempool
+          ==
+      ?:  (gte (sub now.bowl time.val) mempool-expiry-duration.config)
+        :_  acc
+        %-  ~(put in del)
+        :-  key
+            %evicted
+      :-  del
+      %+  ~(put by acc)
+          key
+          val
+    =?  cor  |(activate-mempool .?(mempool))  schedule-mempool-cleanup
+    %-  emit
+    %-  res:~(mempool make-update ~)
+    :-  %del
+        del
+  ::
   ==
 ::
 ++  agent
@@ -1106,6 +1117,15 @@
       txs.bok  t.txs.bok
   ==
 ::
+++  calc-transaction-weight
+  |=  txn=transaction
+  ^-  weight
+  =/  leg  en-abet:(en-legacy-transaction:en:b-ser txn)
+  =/  seg  en-abet:(en-transaction:en:b-ser txn)
+  %+  add
+      (sub wid.seg wid.leg)
+      (mul wid.leg 4)
+::
 ++  make-mempool-short-ids
   |=  [nonce=@ud hed=block-header]
   ^-  (map short-id=@ux =wtxid)
@@ -1129,7 +1149,7 @@
       sid
       wtx
 ::
-++  siphash                                 :: NOTE: move to independant library
+++  siphash                                  :: NOTE: move to independant library
   |=  [k=byts m=byts]
   ^-  byts
   |^
@@ -1392,35 +1412,32 @@
     ++  end  (kick sub)
     ++  res
       |=  dat=mempool:update
-      ^-  (list card)
-      :~  (fact sub %mempool dat)
-          end
-      ==
+      %^  fact  sub  %mempool  dat
     --
   ::
-  ++  mempool-by-wtxid
-    |_  wtx=wtxid
-    ++  sub  /mempool/wtxid/[(scot %ux wtx)]
-    ++  end  (kick sub)
-    ++  res
-      |=  dat=mempool-by-wtxid:update
-      ^-  (list card)
-      :~  (fact sub %mempool-by-wtxid dat)
-          end
-      ==
-    --
-  ::
-  ++  mempool-by-script-hash
-    |_  haz=@ux
-    ++  sub  /mempool/script-hash/[(scot %ux haz)]
-    ++  end  (kick sub)
-    ++  res
-      |=  dat=mempool:update
-      ^-  (list card)
-      :~  (fact sub %mempool-by-script-hash dat)
-          end
-      ==
-    --
+  :: ++  mempool-by-wtxid
+  ::   |_  wtx=wtxid
+  ::   ++  sub  /mempool/wtxid/[(scot %ux wtx)]
+  ::   ++  end  (kick sub)
+  ::   ++  res
+  ::     |=  dat=mempool-by-wtxid:update
+  ::     ^-  (list card)
+  ::     :~  (fact sub %mempool-by-wtxid dat)
+  ::         end
+  ::     ==
+  ::   --
+  :: ::
+  :: ++  mempool-by-script-hash
+  ::   |_  haz=@ux
+  ::   ++  sub  /mempool/script-hash/[(scot %ux haz)]
+  ::   ++  end  (kick sub)
+  ::   ++  res
+  ::     |=  dat=mempool:update
+  ::     ^-  (list card)
+  ::     :~  (fact sub %mempool-by-script-hash dat)
+  ::         end
+  ::     ==
+  ::   --
   ::
   ++  peers
     |=  dat=peers:update
@@ -1455,6 +1472,12 @@
   =.  next-blacklist-timer  (add now.bowl blacklist-cleanup-interval.config)
   %-  emit
       set-blacklist-cleanup-timer
+::
+++  schedule-mempool-cleanup
+  ^+  cor
+  =.  next-mempool-timer  (add now.bowl mempool-cleanup-interval.config)
+  %-  emit
+      set-mempool-cleanup-timer
 ::
 ++  timer
   |_  wir=wire
@@ -1500,6 +1523,20 @@
   %~  end
       timer
       /timer/blacklist-cleanup
+::
+++  set-mempool-cleanup-timer
+  ^-  card
+  %.  mempool-cleanup-interval.config
+  %~  set
+      timer
+      /timer/mempool-cleanup
+::
+++  end-mempool-cleanup-timer
+  ^-  card
+  %.  next-mempool-timer
+  %~  end
+      timer
+      /timer/mempool-cleanup
 ::
 ++  set-tx-inv-broadcast-queue-timer
   ^-  card
@@ -1841,7 +1878,7 @@
       services    services
       time        (en-earth-time now.bowl)
       user-agent  'urbit'
-      relay       &                                                      :: NOTE: disable relay by default and make it configurable
+      relay       activate-mempool
   ==
 ::
 ++  make-getcfheaders-message
@@ -2103,9 +2140,10 @@
     %-  emit
     %-  ~(send tcp erp)
     %-  ~(write ne:b-ser network)
-    :~  [%sendheaders ~]
+    :+  [%sendheaders ~]
         [%sendaddrv2 ~]
-        [%wtxidrelay ~]                   :: NOTE: make these two messages conditional on whether mempool is enabled
+    ?.  activate-mempool  ~
+    :~  [%wtxidrelay ~]
         [%sendcmpct | 2]
     ==
   ::
@@ -2218,30 +2256,30 @@
           ['inv message before handshake' ~^~d10]
           erp
     =/  inv
-      =-  %_  acc
+      =-  %_  -
               msg-block  (flop msg-block)
               msg-tx     (flop msg-tx)
               msg-wtx    (flop msg-wtx)
           ==
       %+  roll  inventory.msg
-      |=  $:  [type=inventory-type hash=@ux]
+      |=  $:  [type=inventory-type:b-net hash=@ux]
           $=  acc
-              msg-block=(list block-hash)
+          $:  msg-block=(list block-hash)
               msg-tx=(list txid)
               msg-wtx=(list wtxid)
-          ==
+          ==  ==
       ?+  type  acc
           :: %msg-block  acc(msg-block [hash msg-block])
-          %msg-tx     acc(msg-tx [hash msg-tx])
-          %msg-wtx    acc(msg-wtx [hash msg-wtx])
+          %msg-tx     acc(msg-tx [hash msg-tx.acc])
+          %msg-wtx    acc(msg-wtx [hash msg-wtx.acc])
       ==
     ?^  msg-tx.inv
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['sent msg-tx instead of msg-wtx' ~^~d10]
           erp
     =?  cor  .?(msg-wtx.inv)
       =/  dat
-        ^-  inventory
+        ^-  inventory:b-net
         %+  murn  msg-wtx.inv
         |=  wtx=wtxid
         ?:  (~(has by mempool) wtx)  ~
@@ -2285,18 +2323,56 @@
         inventory.msg  t.inventory.msg
     ==
   ::
+      %cmpctblock
+    =/  haz  (make-block-hash:b-ser block-header.msg)
+    ?>  =(haz block-hash.best-block)
+    =/  dis  (make-mempool-short-ids nonce.msg block-header.msg)
+    =/  matches
+      %+  murn  shortids.msg
+      |=  shortid=@ux
+      %-  ~(get by dis)
+          shortid
+    =^  del  mempool
+      =/  del  *(set [wtxid %confirmed])
+      |-
+      ?~  matches  [del mempool]
+      %=  $
+          matches  t.matches
+          mempool  (~(del by mempool) i.matches)
+          del      (~(put in del) [i.matches %confirmed])
+      ==
+    %-  emit
+    %-  res:~(mempool make-update ~)
+    :-  %del
+        del
+  ::
       %tx
-    =/  wtx  (make-wtxid:b-ser transaction.msg)
+    =*  txn  transaction.msg
+    =/  wtx  (make-wtxid:b-ser txn)
     ?:  (~(has by mempool) wtx)  cor
-
+    =/  new
+      ^-  mempool-entry
+      :*  now.bowl
+          (calc-transaction-weight txn)
+          txn
+      ==
+    =.  mempool  (~(put by mempool) wtx new)
+    =.  cor  (emit (res:~(mempool make-update ~) [%put wtx new]))
+    ?.  (gth ~(wyt in mempool) mempool-max-txs.config)  cor
+    =/  old
+      =<  wtxid.old
+      %-  ~(rep by mempool)
+      |=  [[key=wtxid val=mempool-entry] old=[=wtxid =mempool-entry]]
+      ?:  (lte time.val time.mempool-entry.old)  old
+      :-  key
+          val
+    =.  mempool  (~(del by mempool) old)
+    =.  cor
+      %-  emit
+      %-  res:~(mempool make-update ~)
+      :-  %del
+          (silt [old %evicted] ~)
     cor
-    :: NOTE: handle new transaction
-    :: - put in mempool and produce mempool subscription updates
-    :: - implement mempool subscription updates
-
-    :: NOTE: evict the oldest mempool entry if the new transaction puts the size over the limit
-
-
   ::
       %block
     ?.  handshake-done.erd
@@ -2696,6 +2772,12 @@
             %=  $
                 height-reqs  t.height-reqs
             ==
+          =?  cor  &(activate-mempool =(~ t.headers.msg) block-headers-are-synced)
+            %-  emit
+            %-  ~(send tcp erp)
+            %-  ~(write ne:b-ser network)
+            :~  [%getdata [%msg-cmpct-block block-hash.best-block] ~]  :: TODO: pending req state for compact blocks
+            ==
           cor
         %=  $
             headers.msg  t.headers.msg
@@ -2892,6 +2974,8 @@
       blacklist-cleanup-interval                   ~d1
       filter-cache-range                           100.000
       block-cache-range                            144
+      mempool-cleanup-interval                     ~h1
+      mempool-expiry-duration                      ~h4
       mempool-max-txs                              80.000
   ==
 ::
@@ -2909,6 +2993,7 @@
   =*  wok  chainwork.val
   =.  config  init-config
   =.  cor  schedule-blacklist-cleanup
+  =?  cor  activate-mempool  schedule-mempool-cleanup
   %_  cor
       services       services(node-witness &)
   ::
@@ -2936,6 +3021,8 @@
   =.  cor  connect-to-more-peers
   =.  cor  (emit end-blacklist-cleanup-timer)
   =.  cor  schedule-blacklist-cleanup
+  =?  cor  .?(mempool)  (emit end-mempool-cleanup-timer)
+  =?  cor  .?(mempool)  schedule-mempool-cleanup
   cor
 ::
 ++  state-2-to-3
@@ -2962,6 +3049,8 @@
       filter-cache.old
       block-headers.old
       block-cache.old
+      |
+      *@da
       *^mempool
   ==
 ::

@@ -38,6 +38,8 @@
       (tagged 'block-by-height' (block-update-json p.upd))
         %transaction
       (tagged 'transaction' (transaction-update-json p.upd))
+        %mempool
+      (tagged 'mempool' (mempool-json p.upd))
         %peers
       (tagged 'peers' (peers-json p.upd))
         %addresses
@@ -207,6 +209,53 @@
       ['txid' (hex 32 txid.dat)]
       ['wtxid' (hex 32 wtxid.dat)]
       ['transaction' (transaction-json transaction.dat)]
+  ==
+::
+++  mempool-json
+  |=  dat=mempool:update
+  ^-  ^json
+  ?-  -.dat
+      %all
+    %-  object
+    :~  ['type' [%s 'all']]
+        ['mempool' [%a (turn ~(tap by mempool.dat) mempool-item-json)]]
+    ==
+      %put
+    %-  object
+    :~  ['type' [%s 'put']]
+        ['wtxid' (hex 32 wtxid.dat)]
+        ['entry' (mempool-entry-json mempool-entry.dat)]
+    ==
+      %del
+    %-  object
+    :~  ['type' [%s 'del']]
+        ['dels' [%a (turn ~(tap in dels.dat) mempool-deletion-json)]]
+    ==
+  ==
+::
+++  mempool-deletion-json
+  |=  [wtx=wtxid reason=?(%evicted %confirmed)]
+  ^-  ^json
+  %-  object
+  :~  ['wtxid' (hex 32 wtx)]
+      ['reason' [%s reason]]
+  ==
+::
+++  mempool-item-json
+  |=  [wtx=wtxid ent=mempool-entry]
+  ^-  ^json
+  %-  object
+  :~  ['wtxid' (hex 32 wtx)]
+      ['entry' (mempool-entry-json ent)]
+  ==
+::
+++  mempool-entry-json
+  |=  ent=mempool-entry
+  ^-  ^json
+  %-  object
+  :~  ['time' (decimal (en-earth-time time.ent))]
+      ['weight' (decimal weight.ent)]
+      ['transaction' (transaction-json transaction.ent)]
   ==
 ::
 ++  transaction-json
