@@ -711,17 +711,19 @@ dd {
 }
 
 .block-header-card::before {
+  content: '';
   position: absolute;
-  inset: 0;
-  background: #21818a;
+  inset: -1px;
+  z-index: 1;
+  border: 1px solid #70c5a7;
   opacity: 0;
   pointer-events: none;
-  content: "";
   transition: opacity 1.8s ease;
 }
 
-.block-header-card > * {
-  position: relative;
+.block-header-card--new::before {
+  opacity: 1;
+  transition: none;
 }
 
 .block-header-card:not(.block-header-card--placeholder):hover,
@@ -733,11 +735,6 @@ dd {
 .block-header-card--selected {
   border-color: var(--explorer-accent);
   background: var(--explorer-selected);
-}
-
-.block-header-card--new::before {
-  opacity: 0.28;
-  transition: none;
 }
 
 .block-header-card--selected:hover,
@@ -942,6 +939,169 @@ dd {
 .block-data-tab__close:focus-visible {
   color: var(--explorer-accent);
   background: var(--explorer-selected);
+}
+
+.mempool-panel {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  min-height: 330px;
+  place-items: center;
+  padding: 24px;
+  color: var(--explorer-muted);
+  background: var(--explorer-surface);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.mempool-panel--disabled {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0,
+    transparent 9px,
+    rgba(130, 144, 163, 0.09) 9px,
+    rgba(130, 144, 163, 0.09) 10px
+  );
+}
+
+.mempool-panel--active {
+  display: block;
+  min-width: 0;
+  padding: 0;
+}
+
+.mempool-panel__spectrogram {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  justify-self: stretch;
+  justify-items: stretch;
+  grid-template-columns: 85px minmax(0, 1fr);
+  padding: 12px;
+  font: 0.65rem/1.4 var(--explorer-mono);
+}
+
+.mempool-panel__count {
+  grid-column: 1 / -1;
+  padding: 0 0 8px;
+  text-align: right;
+  color: var(--explorer-secondary);
+  font-size: 0.75rem;
+}
+
+.mempool-panel__weight-axis {
+  position: relative;
+  border-right: 1px solid var(--explorer-border);
+}
+
+.mempool-panel__weight-axis span {
+  position: absolute;
+  right: 10px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.mempool-panel__viewport {
+  min-width: 0;
+  width: auto;
+  justify-self: stretch;
+  overflow-x: auto;
+  scrollbar-color: #3c3f44 transparent;
+}
+
+.mempool-panel__plot {
+  position: relative;
+  height: calc(var(--mempool-plot-height) + 28px);
+  overflow: hidden;
+}
+
+.mempool-panel__svg {
+  display: block;
+  background: var(--explorer-surface);
+}
+
+.mempool-panel__arrival-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  background: transparent;
+  pointer-events: none;
+}
+
+.mempool-panel__guides line {
+  stroke: rgba(130, 144, 163, 0.1);
+  stroke-width: 1;
+}
+
+.mempool-panel__marks {
+  pointer-events: none;
+}
+
+.mempool-panel__time-layer {
+  transition: none;
+  animation: none;
+}
+
+.mempool-panel__marks--arriving {
+  animation: mempool-appear 300ms ease-out;
+}
+
+@keyframes mempool-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.mempool-panel__marks--evicted {
+  animation: mempool-evicted 550ms ease-out forwards;
+}
+
+.mempool-panel__marks--confirmed {
+  animation: mempool-confirmed 800ms ease-out forwards;
+}
+
+.mempool-panel__marks--confirmed .mempool-panel__color {
+  animation: mempool-confirmed-color 800ms ease-out forwards;
+}
+
+@keyframes mempool-confirmed-color {
+  30%, 100% { color: white; }
+}
+
+@keyframes mempool-evicted {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes mempool-confirmed {
+  0% { opacity: 1; }
+  30%, 50% {
+    color: white;
+    opacity: 1;
+  }
+  100% { color: white; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mempool-panel__marks--arriving,
+  .mempool-panel__marks--confirmed .mempool-panel__color {
+    animation: none;
+  }
+
+  .mempool-panel__marks--evicted,
+  .mempool-panel__marks--confirmed {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.mempool-panel__svg-time-axis line {
+  stroke: var(--explorer-border);
+  stroke-width: 1;
+}
+
+.mempool-panel__svg-time-axis text {
+  fill: var(--explorer-muted);
 }
 
 .peers-panel {

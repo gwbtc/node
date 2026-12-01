@@ -38,6 +38,8 @@
       (tagged 'block-by-height' (block-update-json p.upd))
         %transaction
       (tagged 'transaction' (transaction-update-json p.upd))
+        %mempool-is-active
+      (tagged 'mempool-is-active' [%b p.upd])
         %mempool
       (tagged 'mempool' (mempool-json p.upd))
         %peers

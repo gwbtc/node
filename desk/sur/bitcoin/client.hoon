@@ -49,6 +49,7 @@
       [%block-by-hash p=block-by-hash:update]
       [%block-by-height p=block-by-height:update]
       [%transaction p=transaction:update]
+      [%mempool-is-active p=mempool-is-active:update]
       [%mempool p=mempool:update]
       :: [%mempool-by-wtxid p=mempool-by-wtxid:update]
       :: [%mempool-by-script-hash p=mempool:update]
@@ -141,6 +142,8 @@
         =wtxid
         =^transaction
     ==
+  ::
+  +$  mempool-is-active  ?
   ::
   +$  mempool
     $%  [%all =^mempool]

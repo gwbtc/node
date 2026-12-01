@@ -13,7 +13,16 @@ let bestFilterHeaderPollTimer = null;
 let bestFilterHeaderPollInFlight = false;
 let headerViewedFrame = null;
 let networkPanelFrame = null;
+let mempoolScrollFrame = null;
+let mempoolClockFrame = null;
+let mempoolPendingScrollLeft = null;
+let suppressMempoolScroll = false;
+let mempoolSvgVisibleIds = new Set();
+const mempoolSvgArrivals = new Map();
+let mempoolSvgArrivalTimer = null;
 const dirtyNetworkTabs = new Set();
+const positionedMempoolViewports = new WeakSet();
+const mempoolScrollPositions = new WeakMap();
 let syncStatusRevision = 0;
 let cometRefreshFeedbackTimer = null;
 let cometNameFeedbackTimer = null;
@@ -33,6 +42,12 @@ const explorerState = {
   configSaving: false,
   configSaveError: null,
   isSynced: null,
+  mempoolIsActive: null,
+  mempool: null,
+  mempoolByTime: [],
+  mempoolViewport: { left: 0, width: 760 },
+  mempoolWindowEnd: null,
+  mempoolDepartures: new Map(),
   bestBlock: null,
   bestFilterHeader: null,
   highestViewedHeaderHeight: null,
@@ -118,6 +133,10 @@ addEventListener('DOMContentLoaded', async () => {
   renderExplorer();
   scryComets();
   scryObservatoryOur();
+  setInterval(() => {
+    if (explorerState.networkPage === 'bitcoin' && explorerState.selectedTab.type === 'mempool' &&
+        explorerState.mempoolIsActive === true) scheduleNetworkPanelRender(['mempool']);
+  }, 60000);
   const hasValidNetwork = await scryNetwork();
   if (hasValidNetwork) connectToShip();
 });
@@ -290,6 +309,7 @@ async function scryNetwork() {
 async function connectToShip() {
   await sendActions([
     makeSubscribe('/is-synced'),
+    makeSubscribe('/mempool-is-active'),
     makeSubscribe('/peers'),
     makeSubscribe('/addresses'),
     makeSubscribe('/blacklist'),
@@ -325,6 +345,18 @@ async function handleChannelStream(event) {
     handleConfig(update.data);
   } else if (update.type === 'is-synced') {
     handleIsSynced(update.data);
+  } else if (update.type === 'mempool-is-active') {
+    if (typeof update.data === 'boolean' && update.data !== explorerState.mempoolIsActive) {
+      const firstUpdate = explorerState.mempoolIsActive === null;
+      explorerState.mempoolIsActive = update.data;
+      if (firstUpdate && update.data) {
+        explorerState.selectedTab = { type: 'mempool' };
+        sendActions([makeSubscribe('/mempool')]);
+      }
+      if (explorerState.selectedTab.type === 'mempool') renderBitcoinExplorer();
+    }
+  } else if (update.type === 'mempool') {
+    handleMempool(update.data);
   } else if (update.type === 'best-block' && bestBlockSubscribed) {
     handleBestBlockUpdate(update.data);
   } else if (update.type === 'peers') {
@@ -336,6 +368,101 @@ async function handleChannelStream(event) {
   } else if (update.type === 'block-by-height') {
     handleBlock(update.data);
   }
+}
+
+// Ascending timestamp buckets contain only IDs; entries live in the main cache.
+function mempoolTimeBound(index, time, inclusive = false) {
+  let low = 0, high = index.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (index[middle].time < time || (inclusive && index[middle].time === time)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function buildMempoolTimeIndex(mempool) {
+  const buckets = new Map();
+  for (const [wtxid, entry] of mempool ?? []) {
+    const time = Number(entry.time);
+    if (!Number.isFinite(time)) continue;
+    if (!buckets.has(time)) buckets.set(time, new Set());
+    buckets.get(time).add(wtxid);
+  }
+  return [...buckets].sort((a, b) => a[0] - b[0]).map(([time, wtxids]) => ({ time, wtxids }));
+}
+
+function putMempoolTimeEntry(index, wtxid, entry) {
+  const time = Number(entry.time);
+  if (!Number.isFinite(time)) return;
+  const position = mempoolTimeBound(index, time);
+  if (index[position]?.time !== time) index.splice(position, 0, { time, wtxids: new Set() });
+  index[position].wtxids.add(wtxid);
+}
+
+function deleteMempoolTimeEntry(index, wtxid, entry) {
+  if (!entry) return;
+  const time = Number(entry.time);
+  if (!Number.isFinite(time)) return;
+  const position = mempoolTimeBound(index, time);
+  if (index[position]?.time !== time) return;
+  const bucket = index[position];
+  bucket.wtxids.delete(wtxid);
+  if (!bucket.wtxids.size) index.splice(position, 1);
+}
+
+function clearMempoolDeparture(wtxid) {
+  const departure = explorerState.mempoolDepartures.get(wtxid);
+  if (!departure) return;
+  clearTimeout(departure.timer);
+  explorerState.mempoolDepartures.delete(wtxid);
+}
+
+function animateMempoolDeletion(wtxid, entry, reason) {
+  if (!entry || !['evicted', 'confirmed'].includes(reason) ||
+      explorerState.networkPage !== 'bitcoin' || explorerState.selectedTab.type !== 'mempool' ||
+      explorerState.mempoolIsActive !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const range = mempoolSpectrogramRange(explorerState);
+  if (Number(entry.time) < range.start || Number(entry.time) > range.end) return;
+  const departure = { entry, reason, startedAt: Date.now() };
+  explorerState.mempoolDepartures.set(wtxid, departure);
+  departure.timer = setTimeout(() => {
+    if (explorerState.mempoolDepartures.get(wtxid) !== departure) return;
+    explorerState.mempoolDepartures.delete(wtxid);
+    scheduleNetworkPanelRender(['mempool']);
+  }, reason === 'confirmed' ? 800 : 550);
+}
+
+function handleMempool(update) {
+  if (!update || typeof update.type !== 'string') return;
+  if (update.type === 'all' && Array.isArray(update.mempool)) {
+    for (const wtxid of explorerState.mempoolDepartures.keys()) clearMempoolDeparture(wtxid);
+    explorerState.mempool = new Map();
+    for (const item of update.mempool) {
+      if (item && typeof item.wtxid === 'string' && item.entry) {
+        explorerState.mempool.set(item.wtxid, item.entry);
+      }
+    }
+    explorerState.mempoolByTime = buildMempoolTimeIndex(explorerState.mempool);
+  } else if (update.type === 'put' && typeof update.wtxid === 'string' && update.entry) {
+    clearMempoolDeparture(update.wtxid);
+    explorerState.mempool ??= new Map();
+    deleteMempoolTimeEntry(explorerState.mempoolByTime, update.wtxid, explorerState.mempool.get(update.wtxid));
+    explorerState.mempool.set(update.wtxid, update.entry);
+    putMempoolTimeEntry(explorerState.mempoolByTime, update.wtxid, update.entry);
+  } else if (update.type === 'del' && Array.isArray(update.dels)) {
+    for (const item of update.dels) {
+      if (item && typeof item.wtxid === 'string') {
+        const entry = explorerState.mempool?.get(item.wtxid);
+        deleteMempoolTimeEntry(explorerState.mempoolByTime, item.wtxid, entry);
+        explorerState.mempool?.delete(item.wtxid);
+        animateMempoolDeletion(item.wtxid, entry, item.reason);
+      }
+    }
+  } else {
+    return;
+  }
+  scheduleNetworkPanelRender(['mempool']);
 }
 
 function parseBitcoinClientUpdate(json) {
@@ -397,6 +524,13 @@ function scheduleNetworkPanelRender(tabs) {
     dirtyNetworkTabs.clear();
     if (!needsRender) return;
 
+    if (tab === 'mempool') {
+      captureMempoolScrollPosition();
+      const panel = document.querySelector('[data-render-key="mempool-panel"]');
+      if (panel) reconcileNode(panel, MempoolPanel(explorerState));
+      positionMempoolSpectrogram();
+      return;
+    }
     const panel = document.querySelector('[data-render-key="peers-panel"]');
     if (!panel) return;
     reconcileNode(panel, PeersPanel(
@@ -1460,6 +1594,7 @@ function renderUrbitExplorer(...args) {
 }
 
 function renderExplorer(scrollAnchor = captureHeaderScrollAnchor()) {
+  captureMempoolScrollPosition();
   const hadCometGraph = Boolean(document.querySelector('.comet-network'));
   const nextRoot = element('div', {
     key: 'explorer-root',
@@ -1474,6 +1609,7 @@ function renderExplorer(scrollAnchor = captureHeaderScrollAnchor()) {
   }
 
   restoreHeaderScrollAnchor(scrollAnchor);
+  positionMempoolSpectrogram();
   // Start near the default selection, but preserve the user's pan position
   // on subsequent selections and asynchronous peer-data updates.
   if (!hadCometGraph) {
@@ -2871,12 +3007,12 @@ function PeerPanelTab(tab, label) {
       role: 'tab',
       'aria-selected': isSelected ? 'true' : 'false',
       'aria-controls': 'explorer-data-content',
-      tabindex: isSelected || (getSelectedBlock() && tab === 'peers') ? '0' : '-1'
+      tabindex: isSelected || (getSelectedBlock() && tab === 'mempool') ? '0' : '-1'
     }
   });
   listen(button, 'click', () => selectPeerPanelTab(tab));
   listen(button, 'keydown', (event) => {
-    const tabs = ['peers', 'addresses', 'blacklist', 'config'];
+    const tabs = ['mempool', 'peers', 'addresses', 'blacklist', 'config'];
     const currentIndex = tabs.indexOf(tab);
     let nextIndex = currentIndex;
     if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
@@ -3259,16 +3395,22 @@ function closeBlockTab(hash) {
   if (index < 0) return;
 
   const nextHash = index === 0 ? hashes[1] : hashes[index - 1];
+  const wasSelected = explorerState.selectedTab.type === 'block' &&
+    explorerState.selectedTab.hash === hash;
   explorerState.openBlocks.delete(hash);
   explorerState.blockTransactionPages.delete(hash);
-  if (nextHash) {
-    setSelectedBlock(explorerState.openBlocks.get(nextHash));
-  } else {
-    explorerState.selectedTab = { type: 'config' };
+  if (wasSelected) {
+    if (nextHash) {
+      setSelectedBlock(explorerState.openBlocks.get(nextHash));
+    } else {
+      explorerState.selectedTab = { type: 'config' };
+    }
   }
   renderBitcoinExplorer();
   document.getElementById(
-    nextHash ? `block-tab-${nextHash}` : 'peers-panel-tab-config'
+    explorerState.selectedTab.type === 'block'
+      ? `block-tab-${explorerState.selectedTab.hash}`
+      : `peers-panel-tab-${explorerState.selectedTab.type}`
   )?.focus();
 }
 
@@ -4481,6 +4623,385 @@ function CometDetailsPanel(state) {
   ]);
 }
 
+// Fixed display bounds, rather than a range derived from the current entries.
+// Give 350–2,000 WU most of the vertical space.
+const mempoolWeightMin = 350;
+const mempoolWeightMax = 100000;
+const mempoolPixelsPerMinute = 96;
+const mempoolSpectrogramHeight = 400;
+const mempoolSpectrogramPadding = 24;
+const mempoolTimelineSeconds = 45 * 60;
+const mempoolTimeBatchSeconds = 45 * 60;
+
+function mempoolWeightPosition(weight) {
+  const bounded = Math.min(mempoolWeightMax, Math.max(mempoolWeightMin, Number(weight) || mempoolWeightMin));
+  if (bounded <= 2000) return 0.62 * Math.log(bounded / mempoolWeightMin) / Math.log(2000 / mempoolWeightMin);
+  return 0.62 + 0.38 * Math.log(bounded / 2000) / Math.log(mempoolWeightMax / 2000);
+}
+
+function mempoolWeightColor(position) {
+  const green = [112, 197, 139], teal = [64, 192, 215], blue = [89, 145, 255];
+  const from = position <= 0.5 ? green : teal;
+  const to = position <= 0.5 ? teal : blue;
+  const fraction = position <= 0.5 ? position * 2 : (position - 0.5) * 2;
+  return `rgb(${from.map((value, i) => Math.round(value + (to[i] - value) * fraction)).join(', ')})`;
+}
+
+function mempoolSpectrogramRange(state, now = Date.now() / 1000) {
+  // Follow the latest time until scrolling moves the 45-minute window back.
+  const anchor = state.mempoolWindowEnd ?? mempoolLiveTime(now);
+  const pixelsPerSecond = mempoolPixelsPerMinute / 60;
+  const { left, width } = state.mempoolViewport;
+  const batch = mempoolTimeBatchSeconds;
+  const youngest = Math.max(0, (Math.floor((left - mempoolSpectrogramPadding) / pixelsPerSecond / batch) - 1) * batch);
+  const oldest = Math.min(mempoolTimelineSeconds,
+    (Math.ceil((left + width - mempoolSpectrogramPadding) / pixelsPerSecond / batch) + 1) * batch);
+  return {
+    anchor, start: anchor - oldest,
+    // Keep newly received entries visible while the animated clock catches up.
+    end: state.mempoolWindowEnd == null && youngest === 0 ? now : anchor - youngest
+  };
+}
+
+function layoutMempoolSpectrogram(state, now = Date.now() / 1000) {
+  const range = mempoolSpectrogramRange(state, now);
+  const index = state.mempoolByTime;
+  const first = mempoolTimeBound(index, range.start);
+  const last = mempoolTimeBound(index, range.end, true);
+  const points = [];
+  const addPoint = (wtxid, entry) => {
+    if (!entry) return;
+    const time = Number(entry.time);
+    if (!Number.isFinite(time) || time < range.start || time > range.end) return;
+    const position = mempoolWeightPosition(entry.weight);
+    points.push({
+      wtxid, entry,
+      x: mempoolSpectrogramPadding + (range.anchor - time) * mempoolPixelsPerMinute / 60,
+      y: mempoolSpectrogramPadding + position * (mempoolSpectrogramHeight - mempoolSpectrogramPadding * 2),
+      color: mempoolWeightColor(position)
+    });
+  };
+  // Binary-search the timestamp slice; no full-map scan or sort on scroll.
+  for (let i = last - 1; i >= first; i--) {
+    for (const wtxid of index[i].wtxids) addPoint(wtxid, state.mempool.get(wtxid));
+  }
+  // Departures are display-only and keep their animation after cache deletion.
+  for (const [wtxid, departure] of state.mempoolDepartures) addPoint(wtxid, departure.entry);
+  return { points, anchor: range.anchor, width: mempoolTimelineSeconds * mempoolPixelsPerMinute / 60 + mempoolSpectrogramPadding * 2 };
+}
+
+function updateMempoolViewport(viewport) {
+  if (!viewport.clientWidth) return;
+  const now = Date.now() / 1000;
+  const before = mempoolSpectrogramRange(explorerState, now);
+  explorerState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
+  const after = mempoolSpectrogramRange(explorerState, now);
+  if (before.start !== after.start || before.end !== after.end) scheduleNetworkPanelRender(['mempool']);
+}
+
+function navigateMempoolWindow(direction, viewport) {
+  const index = explorerState.mempoolByTime;
+  if (!index.length) return;
+  const { anchor } = mempoolSpectrogramRange(explorerState);
+  const latest = mempoolLiveTime();
+  const pixelsPerSecond = mempoolPixelsPerMinute / 60;
+  const room = direction === 'older' ? viewport.scrollLeft
+    : viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft;
+  // A loading batch can be wider than the available scroll distance.
+  // Allow partial shifts so narrow windows still load at either edge, while
+  // preserving the timestamp at the viewport's left edge.
+  const reserve = Math.min(48, (viewport.scrollWidth - viewport.clientWidth) / 4);
+  const shift = Math.min(mempoolTimeBatchSeconds, (room - reserve) / pixelsPerSecond);
+  if (shift <= 0) return;
+  let next;
+  if (direction === 'older') {
+    if (index[0].time >= anchor - mempoolTimelineSeconds) return;
+    next = Math.max(anchor - shift, index[0].time + mempoolTimelineSeconds);
+  } else {
+    if (anchor >= latest) return;
+    next = Math.min(anchor + shift, latest);
+  }
+  explorerState.mempoolWindowEnd = next === latest ? null : next;
+  mempoolPendingScrollLeft = viewport.scrollLeft + (next - anchor) * pixelsPerSecond;
+  explorerState.mempoolViewport = { left: mempoolPendingScrollLeft, width: viewport.clientWidth };
+  scheduleNetworkPanelRender(['mempool']);
+}
+
+function handleMempoolPanelScroll(event) {
+  const current = event?.currentTarget ?? document.querySelector('.mempool-panel__viewport');
+  if (!current) return;
+  const previous = mempoolScrollPositions.get(current) ?? { left: 0, direction: 0 };
+  const delta = current.scrollLeft - previous.left;
+  mempoolScrollPositions.set(current, { left: current.scrollLeft, direction: Math.sign(delta) || previous.direction });
+  if (mempoolScrollFrame !== null || suppressMempoolScroll ||
+      explorerState.networkPage !== 'bitcoin' || explorerState.selectedTab.type !== 'mempool') return;
+  mempoolScrollFrame = requestAnimationFrame(() => {
+    mempoolScrollFrame = null;
+    const viewport = document.querySelector('.mempool-panel__viewport');
+    if (!viewport || !viewport.clientWidth || suppressMempoolScroll) return;
+    const scroll = mempoolScrollPositions.get(viewport);
+    const direction = scroll?.direction ?? 0;
+    if (scroll) scroll.direction = 0;
+    updateMempoolViewport(viewport);
+    const threshold = Math.min(240, viewport.clientWidth * 0.3);
+    if (direction > 0 &&
+        viewport.scrollLeft + viewport.clientWidth >= viewport.scrollWidth - threshold) {
+      navigateMempoolWindow('older', viewport);
+    } else if (direction < 0 && viewport.scrollLeft <= threshold) {
+      navigateMempoolWindow('newer', viewport);
+    }
+  });
+}
+
+function captureMempoolScrollPosition() {
+  // A pending window shift already holds the position for the new time range.
+  if (mempoolPendingScrollLeft !== null) return;
+  const viewport = document.querySelector('.mempool-panel__viewport');
+  if (viewport?.clientWidth) {
+    explorerState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
+  }
+}
+
+function positionMempoolSpectrogram() {
+  const viewport = document.querySelector('.mempool-panel__viewport');
+  if (!viewport) return;
+  if (mempoolPendingScrollLeft !== null || !positionedMempoolViewports.has(viewport)) {
+    suppressMempoolScroll = true;
+    viewport.scrollLeft = mempoolPendingScrollLeft ?? explorerState.mempoolViewport.left;
+    mempoolScrollPositions.set(viewport, { left: viewport.scrollLeft, direction: 0 });
+    mempoolPendingScrollLeft = null;
+    positionedMempoolViewports.add(viewport);
+    requestAnimationFrame(() => { suppressMempoolScroll = false; });
+  }
+  updateMempoolViewport(viewport);
+  if (explorerState.mempoolWindowEnd === null) startMempoolClock();
+  else stopMempoolClock();
+}
+
+addEventListener('resize', positionMempoolSpectrogram);
+
+function stopMempoolClock() {
+  if (mempoolClockFrame !== null) cancelAnimationFrame(mempoolClockFrame);
+  mempoolClockFrame = null;
+}
+
+function mempoolLiveTime(now = Date.now() / 1000) {
+  const step = 5;
+  const duration = 1;
+  const target = Math.floor(now / step) * step;
+  const progress = Math.min(1, (now - target) / duration);
+  const eased = 1 - (1 - progress) ** 3;
+  // Advance to a new target every five seconds, easing into it over one second.
+  // Layout and movement use the same visual clock, so data rerenders do not
+  // restart the transition or move settled entries independently of arrivals.
+  return target - step + step * eased;
+}
+
+function mempoolTimeOffset(anchor, now = Date.now() / 1000) {
+  return Math.max(0, mempoolLiveTime(now) - anchor) * mempoolPixelsPerMinute / 60;
+}
+
+function startMempoolClock() {
+  if (mempoolClockFrame !== null || document.hidden) return;
+  const tick = () => {
+    mempoolClockFrame = null;
+    if (document.hidden || explorerState.networkPage !== 'bitcoin' ||
+        explorerState.selectedTab.type !== 'mempool' || explorerState.mempoolWindowEnd !== null) return;
+    const plot = document.querySelector('.mempool-panel__plot');
+    if (!plot) return;
+    const anchor = Number(plot.getAttribute('data-time-anchor'));
+    const transform = `translate(${mempoolTimeOffset(anchor).toFixed(3)} 0)`;
+    // Interpolate both marker layers together; no blur or movement filter.
+    for (const layer of plot.querySelectorAll('.mempool-panel__time-layer')) {
+      if (layer.getAttribute('transform') !== transform) layer.setAttribute('transform', transform);
+    }
+    mempoolClockFrame = requestAnimationFrame(tick);
+  };
+  mempoolClockFrame = requestAnimationFrame(tick);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopMempoolClock();
+  else positionMempoolSpectrogram();
+});
+
+function mempoolSvgElement(tag, key, attributes = {}, children = []) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  node.setAttribute('data-render-key', key);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.append(...children);
+  return node;
+}
+
+function mempoolSvgBatches(points, state, now = Date.now()) {
+  const batches = new Map();
+  const visible = new Set();
+  for (const point of points) {
+    const { wtxid, x, y } = point;
+    const departure = state.mempoolDepartures.get(wtxid);
+    let animation = '', cohort = '';
+    if (departure) {
+      animation = departure.reason;
+      cohort = Math.floor(departure.startedAt / 50) * 50;
+    } else {
+      visible.add(wtxid);
+      if (!mempoolSvgVisibleIds.has(wtxid)) mempoolSvgArrivals.set(wtxid, now);
+      const appeared = mempoolSvgArrivals.get(wtxid);
+      if (appeared !== undefined && now - appeared < 300) {
+        animation = 'arriving';
+        cohort = appeared;
+      }
+    }
+    // Quantize to 33 colors, so ordinary transactions need at most 33 paths
+    // instead of one DOM node per transaction.
+    const band = Math.round((y - mempoolSpectrogramPadding) /
+      (mempoolSpectrogramHeight - mempoolSpectrogramPadding * 2) * 32);
+    const key = `${band}:${animation}:${cohort}`;
+    if (!batches.has(key)) batches.set(key, {
+      key, band, cohort, color: mempoolWeightColor(band / 32), animation,
+      crosses: [], seen: new Set()
+    });
+    const batch = batches.get(key);
+    const center = `M${x.toFixed(2)},${y.toFixed(2)}`;
+    if (batch.seen.has(center)) continue;
+    batch.seen.add(center);
+    batch.crosses.push(`M${(x - 4).toFixed(2)},${y.toFixed(2)}h8M${x.toFixed(2)},${(y - 4).toFixed(2)}v8`);
+  }
+  mempoolSvgVisibleIds = visible;
+  let nextExpiry = Infinity;
+  for (const [wtxid, appeared] of mempoolSvgArrivals) {
+    if (!visible.has(wtxid) || now - appeared >= 300) mempoolSvgArrivals.delete(wtxid);
+    else nextExpiry = Math.min(nextExpiry, appeared + 300);
+  }
+  if (mempoolSvgArrivalTimer !== null) clearTimeout(mempoolSvgArrivalTimer);
+  mempoolSvgArrivalTimer = Number.isFinite(nextExpiry) ? setTimeout(() => {
+    mempoolSvgArrivalTimer = null;
+    scheduleNetworkPanelRender(['mempool']);
+  }, Math.max(1, nextExpiry - now)) : null;
+  // Keep paint order stable as entries arrive or leave.
+  return [...batches.values()]
+    .sort((a, b) => a.band - b.band || a.animation.localeCompare(b.animation) || Number(a.cohort) - Number(b.cohort))
+    .map(({ crosses, seen, ...batch }) => ({ ...batch, path: crosses.join('') }));
+}
+
+function MempoolSpectrogramSvg(state, layout, weights, minutesAgo) {
+  if (!document.querySelector('.mempool-panel__svg')) {
+    mempoolSvgVisibleIds = new Set();
+    mempoolSvgArrivals.clear();
+  }
+  const batches = mempoolSvgBatches(layout.points, state);
+  const height = mempoolSpectrogramHeight;
+  const renderMarks = (key, entries) => mempoolSvgElement('g', key, { class: 'mempool-panel__time-layer' },
+    entries.map(({ key, color, animation, path }) => mempoolSvgElement('g', `crosses:${key}`, {
+      style: `color: ${color}`,
+      class: `mempool-panel__marks${animation ? ` mempool-panel__marks--${animation}` : ''}`
+    }, [mempoolSvgElement('path', `crosses:${key}:path`, {
+      d: path, class: 'mempool-panel__color', fill: 'none', stroke: 'currentColor',
+      'stroke-width': 1, 'stroke-linecap': 'butt', 'vector-effect': 'non-scaling-stroke'
+    })])));
+  const settledBatches = batches.filter((batch) => batch.animation !== 'arriving');
+  const arrivingBatches = batches.filter((batch) => batch.animation === 'arriving');
+  const ticks = [];
+  for (let minutes = 0; minutes <= mempoolTimelineSeconds / 60; minutes += 5) {
+    ticks.push(mempoolSvgElement('text', `mempool:svg:time:${minutes}`, {
+      x: mempoolSpectrogramPadding + minutes * mempoolPixelsPerMinute, y: height + 18,
+      'text-anchor': minutes === mempoolTimelineSeconds / 60 ? 'end' : 'start'
+    }, [minutes + minutesAgo ? `${Math.round(minutes + minutesAgo)}m ago` : 'Now']));
+  }
+  const svg = mempoolSvgElement('svg', 'mempool:svg:main', {
+    class: 'mempool-panel__svg',
+    width: layout.width, height: height + 28,
+    viewBox: `0 0 ${layout.width} ${height + 28}`,
+    role: 'img', 'aria-label': `${layout.points.length.toLocaleString()} plotted transactions. Lighter weights above; older transactions to the right.`,
+    style: `width: ${layout.width}px; --mempool-plot-height: ${height}px`
+  }, [
+    mempoolSvgElement('title', 'mempool:svg:title', {}, ['Mempool transactions']),
+    mempoolSvgElement('g', 'mempool:svg:guides', { class: 'mempool-panel__guides' }, weights.map((weight) => {
+      const y = mempoolSpectrogramPadding + mempoolWeightPosition(weight) * (height - mempoolSpectrogramPadding * 2);
+      return mempoolSvgElement('line', `mempool:svg:weight:${weight}`, { x1: 0, x2: layout.width, y1: y, y2: y });
+    })),
+    renderMarks('mempool:svg:settled', settledBatches),
+    mempoolSvgElement('g', 'mempool:svg:time-axis', { class: 'mempool-panel__svg-time-axis' }, [
+      mempoolSvgElement('line', 'mempool:svg:baseline', { x1: 0, x2: layout.width, y1: height, y2: height }), ...ticks
+    ])
+  ]);
+  // Keep hover details without creating a title or hit target for every entry.
+  const hitCells = new Map();
+  for (const point of layout.points) {
+    const key = `${Math.floor(point.x / 8)}:${Math.floor(point.y / 8)}`;
+    if (!hitCells.has(key)) hitCells.set(key, point);
+  }
+  listen(svg, 'pointermove', (event) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const offset = state.mempoolWindowEnd == null ? mempoolTimeOffset(layout.anchor ?? Date.now() / 1000) : 0;
+    const x = (event.clientX - bounds.left) * layout.width / bounds.width - offset;
+    const y = (event.clientY - bounds.top) * (height + 28) / bounds.height;
+    let nearest = null, distance = 64;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      const point = hitCells.get(`${Math.floor(x / 8) + dx}:${Math.floor(y / 8) + dy}`);
+      if (!point) continue;
+      const squared = (point.x - x) ** 2 + (point.y - y) ** 2;
+      if (squared < distance) { nearest = point; distance = squared; }
+    }
+    const text = nearest
+      ? `${nearest.wtxid} · ${nearest.entry.weight} WU · ${new Date(nearest.entry.time * 1000).toLocaleString()}`
+      : 'Mempool transactions';
+    const title = event.currentTarget.querySelector('title');
+    if (title.textContent !== text) title.textContent = text;
+  }, { passive: true });
+  // Arrival opacity belongs to a separate transparent SVG surface. Settled
+  // paths never share an animated ancestor or stroke batch with new entries.
+  const arrivals = mempoolSvgElement('svg', 'mempool:svg:arrivals', {
+    class: 'mempool-panel__arrival-overlay',
+    width: layout.width, height: height + 28,
+    viewBox: `0 0 ${layout.width} ${height + 28}`,
+    'aria-hidden': 'true', style: `width: ${layout.width}px`
+  }, [
+    renderMarks('mempool:svg:arriving-marks', arrivingBatches)
+  ]);
+  return element('div', {
+    key: 'mempool:plot', className: 'mempool-panel__plot',
+    attributes: {
+      style: `width: ${layout.width}px; --mempool-plot-height: ${height}px`,
+      'data-time-anchor': layout.anchor ?? state.mempoolWindowEnd ?? Date.now() / 1000
+    }
+  }, [svg, arrivals]);
+}
+
+function MempoolSpectrogram(state) {
+  const layout = layoutMempoolSpectrogram(state);
+  const minutesAgo = Math.max(0, Math.round((Date.now() / 1000 - layout.anchor) / 60));
+  const weights = [350, 500, 1000, 2000, 4000, 10000, 100000];
+  return element('div', { key: 'mempool:spectrogram', className: 'mempool-panel__spectrogram' }, [
+    element('div', {
+      key: 'mempool:count', className: 'mempool-panel__count',
+      text: `${(state.mempool?.size ?? 0).toLocaleString()} transactions`
+    }),
+    element('div', {
+      key: 'mempool:weight-axis', className: 'mempool-panel__weight-axis',
+      attributes: { 'aria-label': 'Weight units, expanded spacing for lighter transactions' }
+    }, weights.map((weight) => element('span', {
+      key: `mempool:weight:${weight}`, text: `${weight.toLocaleString()} WU`,
+      attributes: { style: `top: ${mempoolSpectrogramPadding + mempoolWeightPosition(weight) * (mempoolSpectrogramHeight - mempoolSpectrogramPadding * 2)}px` }
+    }))),
+    listen(element('div', {
+      key: 'mempool:viewport', className: 'mempool-panel__viewport',
+      attributes: { tabindex: '0', role: 'region', 'aria-label': 'Mempool spectrogram, 45-minute scrolling window. Newer transactions on the left; heavier transactions at the bottom. Scroll horizontally to explore.' }
+    }, [MempoolSpectrogramSvg(state, layout, weights, minutesAgo)]), 'scroll', handleMempoolPanelScroll, { passive: true })
+  ]);
+}
+
+function MempoolPanel(state) {
+  const disabled = state.mempoolIsActive === false;
+  return element('section', {
+    key: 'mempool-panel', className: `mempool-panel${disabled ? ' mempool-panel--disabled' : ' mempool-panel--active'}`,
+    attributes: { role: 'tabpanel', 'aria-labelledby': 'peers-panel-tab-mempool' }
+  }, [disabled ? element('p', {
+    key: 'mempool-panel:status', text: 'Mempool disabled', attributes: { role: 'status' }
+  }) : state.mempoolIsActive === true ? MempoolSpectrogram(state) : null]);
+}
+
 function BitcoinNetworkPage(state) {
   const selectedBlock = getSelectedBlock(state);
   const blockData = selectedBlock
@@ -4506,6 +5027,7 @@ function BitcoinNetworkPage(state) {
           className: 'peers-panel__tabs',
           attributes: { role: 'tablist', 'aria-label': 'Network data' }
         }, [
+          PeerPanelTab('mempool', 'Mempool'),
           PeerPanelTab('peers', 'Peers'),
           PeerPanelTab('addresses', 'Addresses'),
           PeerPanelTab('blacklist', 'Blacklist'),
@@ -4525,7 +5047,9 @@ function BitcoinNetworkPage(state) {
             selectedBlock, blockData,
             state.blockTransactionPages.get(selectedBlock.hash) ?? 0, state.bestBlock
           )
-        : state.selectedTab.type === 'config'
+        : state.selectedTab.type === 'mempool'
+          ? MempoolPanel(state)
+          : state.selectedTab.type === 'config'
           ? ConfigPanel(state)
           : PeersPanel(state.peers, state.addresses, state.blacklist, state.selectedTab.type)
       ])

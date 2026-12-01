@@ -758,6 +758,10 @@
     :~  [%getdata [%msg-witness-block haz] ~]
     ==
   ::
+      [%mempool-is-active ~]
+    %-  emit
+    %~  mempool-is-active  make-update  ~^src.bowl
+  ::
       [%mempool ~]
     ?.  activate-mempool  !!
     %-  emit
@@ -1405,6 +1409,12 @@
           end
       ==
     --
+  ::
+  ++  mempool-is-active
+    ^-  card
+    =/  dat  `mempool-is-active:update`activate-mempool
+    =/  paf  /mempool-is-active
+    %+  fact  paf  [%mempool-is-active dat]
   ::
   ++  mempool
     |%
