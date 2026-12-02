@@ -109,6 +109,9 @@
       ['blacklist-cleanup-interval' (decimal (en-earth-duration-milliseconds blacklist-cleanup-interval.fig))]
       ['filter-cache-range' (decimal filter-cache-range.fig)]
       ['block-cache-range' (decimal block-cache-range.fig)]
+      ['mempool-cleanup-interval' (decimal (en-earth-duration-milliseconds mempool-cleanup-interval.fig))]
+      ['mempool-expiry-duration' (decimal (en-earth-duration-milliseconds mempool-expiry-duration.fig))]
+      ['mempool-max-txs' (decimal mempool-max-txs.fig)]
   ==
 ::
 ++  best-block-json

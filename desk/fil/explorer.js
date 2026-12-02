@@ -351,9 +351,11 @@ async function handleChannelStream(event) {
       explorerState.mempoolIsActive = update.data;
       if (firstUpdate && update.data) {
         explorerState.selectedTab = { type: 'mempool' };
+      }
+      if (update.data && !subPathsToActIds['/mempool']) {
         sendActions([makeSubscribe('/mempool')]);
       }
-      if (explorerState.selectedTab.type === 'mempool') renderBitcoinExplorer();
+      if (['mempool', 'config'].includes(explorerState.selectedTab.type)) renderBitcoinExplorer();
     }
   } else if (update.type === 'mempool') {
     handleMempool(update.data);
@@ -3470,16 +3472,27 @@ function BlockDataTab(block, state) {
 
 const configActionFields = [
   'verb', 'target-addresses', 'target-peers', 'target-priority-peers',
-  'filter-cache-range', 'block-cache-range'
+  'filter-cache-range', 'block-cache-range', 'mempool', 'mempool-max-txs'
 ];
+const configBooleanFields = new Set(['verb', 'mempool']);
+
+function configFieldValue(name, state) {
+  return name === 'mempool' ? state.mempoolIsActive : state.config[name];
+}
+
+function formatConfigField(name, value) {
+  if (value === null || value === undefined) return 'Loading…';
+  if (name === 'mempool') return value ? 'enabled' : 'disabled';
+  return name === 'verb' ? (value ? 'on' : 'off') : String(value);
+}
 
 async function saveConfig() {
   if (!explorerState.configDraft || explorerState.configSaving) return;
   const values = {};
   explorerState.configSaveError = null;
   for (const name of configActionFields) {
-    if (name === 'verb') {
-      values[name] = explorerState.configDraft.verb;
+    if (configBooleanFields.has(name)) {
+      values[name] = explorerState.configDraft[name];
       continue;
     }
     const input = explorerState.configDraft[name].trim();
@@ -3487,18 +3500,26 @@ async function saveConfig() {
       values[name] = explorerState.config[name];
     } else {
       if (!/^[0-9]+$/.test(input) || !Number.isSafeInteger(Number(input))) {
-        explorerState.configSaveError = 'Targets and cache ranges must be non-negative whole numbers within the supported range.';
+        explorerState.configSaveError = 'Numeric settings must be non-negative whole numbers within the supported range.';
         renderBitcoinExplorer();
         return;
       }
       values[name] = Number(input);
     }
   }
+  const changes = configActionFields
+    .filter((name) => values[name] !== configFieldValue(name, explorerState))
+    .map((name) => ({ [name]: values[name] }));
+  if (changes.length === 0) {
+    explorerState.configDraft = null;
+    renderBitcoinExplorer();
+    return;
+  }
   explorerState.configSaving = true;
   renderBitcoinExplorer();
   try {
     const response = await sendActions([
-      makeBitcoinClientAction('configure', configActionFields.map((name) => ({ [name]: values[name] })))
+      makeBitcoinClientAction('configure', changes)
     ]);
     if (!response.ok) throw new Error('Unable to save configuration. Please try again.');
     explorerState.configDraft = null;
@@ -3515,7 +3536,7 @@ function ConfigPanel(state) {
   const button = (label, onClick, type = 'button') => {
     const control = element('button', {
       key: `config:${label}`, className: 'peer-card__disconnect', text: label,
-      attributes: { type, ...(state.configSaving ? { disabled: '' } : {}) }
+      attributes: { type, ...(state.configSaving || (label === 'Edit' && state.mempoolIsActive === null) ? { disabled: '' } : {}) }
     });
     if (onClick) listen(control, 'click', onClick);
     return control;
@@ -3529,7 +3550,7 @@ function ConfigPanel(state) {
     button(state.configSaving ? 'Saving…' : 'Save', null, 'submit')
   ] : [button('Edit', () => {
     explorerState.configDraft = Object.fromEntries(configActionFields.map((name) => [
-      name, name === 'verb' ? state.config.verb === true : String(state.config[name])
+      name, configBooleanFields.has(name) ? configFieldValue(name, state) === true : String(configFieldValue(name, state))
     ]));
     explorerState.configSaveError = null;
     renderBitcoinExplorer();
@@ -3545,19 +3566,21 @@ function ConfigPanel(state) {
     state.config
       ? element('dl', { key: 'config-panel:fields', className: 'config-panel__fields' },
           configActionFields.map((name) => {
-            const value = state.config[name];
-            const formatted = name === 'verb' ? (value ? 'on' : 'off') : String(value);
+            const value = configFieldValue(name, state);
+            const formatted = formatConfigField(name, value);
             const label = name === 'verb' ? 'verbosity'
+              : name === 'mempool-max-txs' ? 'maximum mempool transactions'
               : name === 'block-cache-range' || name === 'filter-cache-range'
                 ? `${name.replaceAll('-', ' ')} from best block`
                 : name.replaceAll('-', ' ');
-            const input = !editing ? null : name === 'verb' ? element('button', {
-              key: 'config:verb:toggle',
+            const boolean = configBooleanFields.has(name);
+            const input = !editing ? null : boolean ? element('button', {
+              key: `config:${name}:toggle`,
               className: 'peer-card__disconnect',
-              text: state.configDraft.verb ? 'on' : 'off',
+              text: formatConfigField(name, state.configDraft[name]),
               attributes: {
-                type: 'button', role: 'switch', 'aria-label': 'Verbosity',
-                'aria-checked': String(state.configDraft.verb),
+                type: 'button', role: 'switch', 'aria-label': label,
+                'aria-checked': String(state.configDraft[name]),
                 ...(state.configSaving ? { disabled: '' } : {})
               }
             }) : element('input', {
@@ -3565,12 +3588,12 @@ function ConfigPanel(state) {
               attributes: {
                 type: 'text', value: state.configDraft[name], placeholder: formatted,
                 'aria-label': label,
-                ...(name !== 'verb' ? { inputmode: 'numeric' } : {}),
+                inputmode: 'numeric',
                 ...(state.configSaving ? { disabled: '' } : {})
               }
             });
-            if (input && name === 'verb') listen(input, 'click', () => {
-              explorerState.configDraft.verb = !explorerState.configDraft.verb;
+            if (input && boolean) listen(input, 'click', () => {
+              explorerState.configDraft[name] = !explorerState.configDraft[name];
               renderBitcoinExplorer();
             });
             else if (input) listen(input, 'input', (event) => {
@@ -4998,7 +5021,7 @@ function MempoolPanel(state) {
     key: 'mempool-panel', className: `mempool-panel${disabled ? ' mempool-panel--disabled' : ' mempool-panel--active'}`,
     attributes: { role: 'tabpanel', 'aria-labelledby': 'peers-panel-tab-mempool' }
   }, [disabled ? element('p', {
-    key: 'mempool-panel:status', text: 'Mempool disabled', attributes: { role: 'status' }
+    key: 'mempool-panel:status', text: 'Mempool disabled — enable in Config', attributes: { role: 'status' }
   }) : state.mempoolIsActive === true ? MempoolSpectrogram(state) : null]);
 }
 

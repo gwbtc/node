@@ -74,7 +74,7 @@
       =filter-cache
       =block-headers
       =block-cache
-      activate-mempool=?
+      activate-mempool=_|
       next-mempool-timer=time
       =mempool
   ==
@@ -382,6 +382,37 @@
             het          +(het)
             block-cache  (~(del by block-cache) het)
         ==
+      ::
+          %mempool
+      ?:  =(activate-mempool p.fig)  cor
+      =.  activate-mempool  p.fig
+      =.  cor  refresh-peers
+      %-  emit
+      %~  mempool-is-active  make-update  ~
+      ::
+          %mempool-max-txs
+      =.  mempool-max-txs.config  p.fig
+      =/  mem  ~(tap by mempool)
+      =/  siz  (lent mem)
+      ?:  (lte siz p.fig)  cor
+      =/  kil  (sub siz p.fig)
+      =^  del  mempool
+        =.  mem
+          %+  sort  mem
+          |=  [a=[k=wtxid v=mempool-entry] b=[k=wtxid v=mempool-entry]]
+          %+  lth
+              time.v.a
+              time.v.b
+        :_  (~(gas by *^mempool) (slag kil mem))
+        %-  silt
+        %+  turn  (scag kil mem)
+        |=  [wtx=wtxid mempool-entry]
+        :-  wtx
+            %evicted
+      %-  emit
+      %-  res:~(mempool make-update ~)
+      :-  %del
+          del
       ::
       ==
     %=  $
@@ -1890,6 +1921,16 @@
   ?.  was-synced  cor
   %-  emit
   %~  is-synced  make-update  ~
+::
+++  refresh-peers
+  ^+  cor
+  =/  pez  ~(tap by earth-peers)
+  |-
+  ?~  pez  cor
+  =.  cor  (disconnect-peer & ~ p.i.pez)
+  %=  $
+      pez  t.pez
+  ==
 ::
 ++  del-address
   |=  erp=earth-address

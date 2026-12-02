@@ -75,6 +75,8 @@
           target-priority-peers+ni
           filter-cache-range+ni
           block-cache-range+ni
+          mempool+bo
+          mempool-max-txs+ni
       ==
     --
   --

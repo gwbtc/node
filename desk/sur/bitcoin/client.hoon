@@ -80,6 +80,8 @@
       [%target-priority-peers p=@ud]
       [%filter-cache-range p=@ud]
       [%block-cache-range p=@ud]
+      [%mempool p=?]
+      [%mempool-max-txs p=@ud]
   ==
 ::
 ++  update
