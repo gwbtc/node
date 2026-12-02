@@ -43,7 +43,7 @@ const explorerState = {
   configSaveError: null,
   isSynced: null,
   mempoolIsActive: null,
-  mempool: null,
+  mempool: null, // Map<wtxid, { time, txid, weight, transaction }>
   mempoolByTime: [],
   mempoolViewport: { left: 0, width: 760 },
   mempoolWindowEnd: null,

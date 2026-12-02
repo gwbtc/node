@@ -769,6 +769,28 @@
     :-  %all
         mempool
   ::
+      [%mempool %wtxid wtxid=@ta ~]
+    ?.  activate-mempool  !!
+    =/  wtx  (slav %ux wtxid.poe)
+    =/  mem  (~(get by mempool) wtx)
+    ?~  mem  cor
+    %-  emit
+    %-  ~(res ~(mempool-by-wtxid make-update ~^src.bowl) wtx)
+    :-  wtx
+        u.mem
+  ::
+      [%mempool %script-hash script-hash=@ta ~]
+    ?.  activate-mempool  !!
+    =/  haz  (slav %ux script-hash.poe)
+    =/  mes  (find-script-hash-in-mempool haz)
+    %-  emil
+    %+  turn  mes
+    |=  [wtx=wtxid mem=mempool-entry]
+    ^-  card
+    %-  ~(res ~(mempool-by-script-hash make-update ~^src.bowl) haz)
+    :-  wtx
+        mem
+  ::
       [%peers ~]
     %-  emit
     %-  ~(peers make-update ~^src.bowl)
@@ -1130,6 +1152,25 @@
       (sub wid.seg wid.leg)
       (mul wid.leg 4)
 ::
+++  find-script-hash-in-mempool
+  |=  haz=script-hash
+  ^-  (list [wtxid mempool-entry])
+  %-  ~(rep by mempool)
+  |=  [[key=wtxid val=mempool-entry] acc=(list [wtxid mempool-entry])]
+  ?.  (transaction-has-script-hash haz transaction.val)  acc
+  :_  acc
+  :-  key
+      val
+::
+++  transaction-has-script-hash
+  |=  [haz=script-hash txn=transaction]
+  ^-  ?
+  %+  lien  outputs.txn
+  |=  out=transaction-output
+  .=  haz
+  %-  shay
+      script-pubkey.out
+::
 ++  make-mempool-short-ids
   |=  [nonce=@ud hed=block-header]
   ^-  (map short-id=@ux =wtxid)
@@ -1425,29 +1466,23 @@
       %^  fact  sub  %mempool  dat
     --
   ::
-  :: ++  mempool-by-wtxid
-  ::   |_  wtx=wtxid
-  ::   ++  sub  /mempool/wtxid/[(scot %ux wtx)]
-  ::   ++  end  (kick sub)
-  ::   ++  res
-  ::     |=  dat=mempool-by-wtxid:update
-  ::     ^-  (list card)
-  ::     :~  (fact sub %mempool-by-wtxid dat)
-  ::         end
-  ::     ==
-  ::   --
-  :: ::
-  :: ++  mempool-by-script-hash
-  ::   |_  haz=@ux
-  ::   ++  sub  /mempool/script-hash/[(scot %ux haz)]
-  ::   ++  end  (kick sub)
-  ::   ++  res
-  ::     |=  dat=mempool:update
-  ::     ^-  (list card)
-  ::     :~  (fact sub %mempool-by-script-hash dat)
-  ::         end
-  ::     ==
-  ::   --
+  ++  mempool-by-wtxid
+    |_  wtx=wtxid
+    ++  sub  /mempool/wtxid/[(scot %ux wtx)]
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool-by-wtxid:update
+      %^  fact  sub  %mempool-by-wtxid  dat
+    --
+  ::
+  ++  mempool-by-script-hash
+    |_  haz=script-hash
+    ++  sub  /mempool/script-hash/[(scot %ux haz)]
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool-by-script-hash:update
+      %^  fact  sub  %mempool-by-script-hash  dat
+    --
   ::
   ++  peers
     |=  dat=peers:update
@@ -2363,11 +2398,25 @@
     =/  new
       ^-  mempool-entry
       :*  now.bowl
+          (make-txid:b-ser txn)
           (calc-transaction-weight txn)
           txn
       ==
     =.  mempool  (~(put by mempool) wtx new)
-    =.  cor  (emit (res:~(mempool make-update ~) [%put wtx new]))
+    =.  cor
+      =/  ous
+        %~  tap  in
+        %+  roll  outputs.txn
+        |=  [out=transaction-output acc=(set script-hash)]
+        %-  ~(put in acc)
+        %-  shay
+            script-pubkey.out
+      %-  emil
+      :+  (res:~(mempool make-update ~) [%put wtx new])
+          (~(res ~(mempool-by-wtxid make-update ~) wtx) wtx new)
+      %+  turn  ous
+      |=  haz=script-hash
+          (~(res ~(mempool-by-script-hash make-update ~) haz) wtx new)
     ?.  (gth ~(wyt in mempool) mempool-max-txs.config)  cor
     =/  old
       =<  wtxid.old

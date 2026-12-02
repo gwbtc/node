@@ -51,8 +51,8 @@
       [%transaction p=transaction:update]
       [%mempool-is-active p=mempool-is-active:update]
       [%mempool p=mempool:update]
-      :: [%mempool-by-wtxid p=mempool-by-wtxid:update]
-      :: [%mempool-by-script-hash p=mempool:update]
+      [%mempool-by-wtxid p=mempool-by-wtxid:update]
+      [%mempool-by-script-hash p=mempool-by-script-hash:update]
       [%peers p=peers:update]
       [%addresses p=addresses:update]
       [%blacklist p=blacklist:update]
@@ -151,6 +151,10 @@
         [%del dels=(set [=wtxid reason=?(%evicted %confirmed)])]
     ==
   ::
+  +$  mempool-by-wtxid  [=wtxid mempool-entry]
+  ::
+  +$  mempool-by-script-hash  [=wtxid mempool-entry]
+  ::
   +$  peers
     $%  [%all peers=(map earth-address earth-peer-info)]
         [%put address=earth-address info=earth-peer-info]
@@ -231,6 +235,7 @@
 +$  mempool  (map wtxid mempool-entry)
 +$  mempool-entry
   $:  =time
+      =txid
       =weight
       =transaction
   ==

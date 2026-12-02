@@ -42,6 +42,10 @@
       (tagged 'mempool-is-active' [%b p.upd])
         %mempool
       (tagged 'mempool' (mempool-json p.upd))
+        %mempool-by-wtxid
+      (tagged 'mempool-by-wtxid' (mempool-item-json p.upd))
+        %mempool-by-script-hash
+      (tagged 'mempool-by-script-hash' (mempool-item-json p.upd))
         %peers
       (tagged 'peers' (peers-json p.upd))
         %addresses
@@ -256,6 +260,7 @@
   ^-  ^json
   %-  object
   :~  ['time' (decimal (en-earth-time time.ent))]
+      ['txid' (hex 32 txid.ent)]
       ['weight' (decimal weight.ent)]
       ['transaction' (transaction-json transaction.ent)]
   ==
