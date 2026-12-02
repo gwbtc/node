@@ -4926,10 +4926,13 @@ function MempoolSpectrogramSvg(state, layout, weights, minutesAgo) {
   const arrivingBatches = batches.filter((batch) => batch.animation === 'arriving');
   const ticks = [];
   for (let minutes = 0; minutes <= mempoolTimelineSeconds / 60; minutes += 5) {
+    const age = Math.round(minutes + minutesAgo);
+    const label = age > 60 ? `${Math.floor(age / 60)}h ${age % 60}m ago`
+      : age ? `${age}m ago` : 'Now';
     ticks.push(mempoolSvgElement('text', `mempool:svg:time:${minutes}`, {
       x: mempoolSpectrogramPadding + minutes * mempoolPixelsPerMinute, y: height + 18,
       'text-anchor': minutes === mempoolTimelineSeconds / 60 ? 'end' : 'start'
-    }, [minutes + minutesAgo ? `${Math.round(minutes + minutesAgo)}m ago` : 'Now']));
+    }, [label]));
   }
   const svg = mempoolSvgElement('svg', 'mempool:svg:main', {
     class: 'mempool-panel__svg',
@@ -4938,7 +4941,6 @@ function MempoolSpectrogramSvg(state, layout, weights, minutesAgo) {
     role: 'img', 'aria-label': `${layout.points.length.toLocaleString()} plotted transactions. Lighter weights above; older transactions to the right.`,
     style: `width: ${layout.width}px; --mempool-plot-height: ${height}px`
   }, [
-    mempoolSvgElement('title', 'mempool:svg:title', {}, ['Mempool transactions']),
     mempoolSvgElement('g', 'mempool:svg:guides', { class: 'mempool-panel__guides' }, weights.map((weight) => {
       const y = mempoolSpectrogramPadding + mempoolWeightPosition(weight) * (height - mempoolSpectrogramPadding * 2);
       return mempoolSvgElement('line', `mempool:svg:weight:${weight}`, { x1: 0, x2: layout.width, y1: y, y2: y });
@@ -4948,31 +4950,6 @@ function MempoolSpectrogramSvg(state, layout, weights, minutesAgo) {
       mempoolSvgElement('line', 'mempool:svg:baseline', { x1: 0, x2: layout.width, y1: height, y2: height }), ...ticks
     ])
   ]);
-  // Keep hover details without creating a title or hit target for every entry.
-  const hitCells = new Map();
-  for (const point of layout.points) {
-    const key = `${Math.floor(point.x / 8)}:${Math.floor(point.y / 8)}`;
-    if (!hitCells.has(key)) hitCells.set(key, point);
-  }
-  listen(svg, 'pointermove', (event) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const offset = state.mempoolWindowEnd == null ? mempoolTimeOffset(layout.anchor ?? Date.now() / 1000) : 0;
-    const x = (event.clientX - bounds.left) * layout.width / bounds.width - offset;
-    const y = (event.clientY - bounds.top) * (height + 28) / bounds.height;
-    let nearest = null, distance = 64;
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      const point = hitCells.get(`${Math.floor(x / 8) + dx}:${Math.floor(y / 8) + dy}`);
-      if (!point) continue;
-      const squared = (point.x - x) ** 2 + (point.y - y) ** 2;
-      if (squared < distance) { nearest = point; distance = squared; }
-    }
-    const text = nearest
-      ? `${nearest.wtxid} · ${nearest.entry.weight} WU · ${new Date(nearest.entry.time * 1000).toLocaleString()}`
-      : 'Mempool transactions';
-    const title = event.currentTarget.querySelector('title');
-    if (title.textContent !== text) title.textContent = text;
-  }, { passive: true });
   // Arrival opacity belongs to a separate transparent SVG surface. Settled
   // paths never share an animated ancestor or stroke batch with new entries.
   const arrivals = mempoolSvgElement('svg', 'mempool:svg:arrivals', {
@@ -5005,7 +4982,7 @@ function MempoolSpectrogram(state) {
       key: 'mempool:weight-axis', className: 'mempool-panel__weight-axis',
       attributes: { 'aria-label': 'Weight units, expanded spacing for lighter transactions' }
     }, weights.map((weight) => element('span', {
-      key: `mempool:weight:${weight}`, text: `${weight.toLocaleString()} WU`,
+      key: `mempool:weight:${weight}`, text: `${weight.toLocaleString()}${weight === mempoolWeightMax ? '+' : ''} WU`,
       attributes: { style: `top: ${mempoolSpectrogramPadding + mempoolWeightPosition(weight) * (mempoolSpectrogramHeight - mempoolSpectrogramPadding * 2)}px` }
     }))),
     listen(element('div', {

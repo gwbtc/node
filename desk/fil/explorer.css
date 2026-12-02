@@ -182,7 +182,10 @@ dd {
 }
 
 .comet-graph-panel__status {
+  display: grid;
+  place-items: center;
   padding: 24px 22px;
+  text-align: center;
   color: var(--explorer-secondary);
   font-size: 0.85rem;
 }
@@ -442,10 +445,14 @@ dd {
   cursor: pointer;
 }
 
-.comet-network {
+.comet-network,
+.comet-graph-panel__status {
   height: 624px;
   max-height: 78vh;
   min-height: 384px;
+}
+
+.comet-network {
   overflow: auto;
   scrollbar-width: none;
   overscroll-behavior: contain;
@@ -976,8 +983,8 @@ dd {
   min-width: 0;
   justify-self: stretch;
   justify-items: stretch;
-  grid-template-columns: 85px minmax(0, 1fr);
-  padding: 12px;
+  grid-template-columns: 78px minmax(0, 1fr);
+  padding: 12px 12px 12px 6px;
   font: 0.65rem/1.4 var(--explorer-mono);
 }
 
@@ -996,7 +1003,7 @@ dd {
 
 .mempool-panel__weight-axis span {
   position: absolute;
-  right: 10px;
+  right: 6px;
   transform: translateY(-50%);
   white-space: nowrap;
 }
@@ -1190,7 +1197,7 @@ dd {
 .peers-panel__list {
   display: grid;
   gap: 10px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 12px;
   scrollbar-color: #4a4d52 transparent;
 }
@@ -2060,7 +2067,8 @@ dd {
     padding-top: 12px;
   }
 
-  .comet-network {
+  .comet-network,
+  .comet-graph-panel__status {
     height: 416px;
     max-height: 52vh;
     min-height: 256px;
@@ -2102,6 +2110,11 @@ dd {
     flex: 1 1 100%;
     max-width: 100%;
     overflow-x: auto;
+  }
+
+  .explorer-data-panel__tabs > .peers-panel__tabs:not(.explorer-data-panel__block-tabs) {
+    flex-wrap: wrap;
+    overflow-x: visible;
   }
 
   .peers-panel__tab {
