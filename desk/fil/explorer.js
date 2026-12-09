@@ -30,7 +30,7 @@ let cometPan = null;
 let cometPanClickUntil = 0;
 let cometZoomAnimations = [];
 
-const explorerState = {
+const observatoryState = {
   networkPage: 'urbit',
   cometGraphScroll: null,
   bitcoinHeaderScrollAnchor: null,
@@ -130,12 +130,12 @@ const searchHeaderPlaceholders = Array.from(
 
 addEventListener('DOMContentLoaded', async () => {
   our = document.documentElement.getAttribute('our');
-  renderExplorer();
+  renderObservatory();
   scryComets();
   scryObservatoryOur();
   setInterval(() => {
-    if (explorerState.networkPage === 'bitcoin' && explorerState.selectedTab.type === 'mempool' &&
-        explorerState.mempoolIsActive === true) scheduleNetworkPanelRender(['mempool']);
+    if (observatoryState.networkPage === 'bitcoin' && observatoryState.selectedTab.type === 'mempool' &&
+        observatoryState.mempoolIsActive === true) scheduleNetworkPanelRender(['mempool']);
   }, 60000);
   const hasValidNetwork = await scryNetwork();
   if (hasValidNetwork) connectToShip();
@@ -143,8 +143,8 @@ addEventListener('DOMContentLoaded', async () => {
 
 function handleConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return;
-  explorerState.config = config;
-  if (explorerState.selectedTab.type === 'config') renderBitcoinExplorer();
+  observatoryState.config = config;
+  if (observatoryState.selectedTab.type === 'config') renderBitcoinObservatory();
 }
 
 async function scryObservatoryOur() {
@@ -157,75 +157,75 @@ async function scryObservatoryOur() {
     if (!data || typeof data.patp !== 'string' || !Array.isArray(data.custody)) {
       throw new Error('Expected Observatory identity and custody data');
     }
-    explorerState.observatoryOur = data;
-    renderExplorer();
+    observatoryState.observatoryOur = data;
+    renderObservatory();
   } catch (error) {
     console.error('Unable to load Observatory identity:', error);
   }
 }
 
 async function scryComets() {
-  if (explorerState.cometRefreshState === 'loading') return;
+  if (observatoryState.cometRefreshState === 'loading') return;
   if (cometRefreshFeedbackTimer !== null) {
     clearTimeout(cometRefreshFeedbackTimer);
     cometRefreshFeedbackTimer = null;
   }
-  explorerState.cometRefreshState = 'loading';
-  explorerState.cometScryError = null;
-  renderUrbitExplorer();
+  observatoryState.cometRefreshState = 'loading';
+  observatoryState.cometScryError = null;
+  renderUrbitObservatory();
   try {
     const response = await fetch(`${window.location.origin}/~/scry/observatory/comets.json`);
     if (!response.ok) {
       throw new Error(`Comets scry failed with status ${response.status}`);
     }
 
-    explorerState.cometSponsorshipGraph = buildCometSponsorshipGraph(await response.json());
-    explorerState.cometNyms = indexCometNyms(explorerState.cometSponsorshipGraph);
-    const ownPatp = explorerState.observatoryOur?.patp ?? our;
-    const selectable = explorerState.cometSponsorshipGraph.flatMap((comet) =>
+    observatoryState.cometSponsorshipGraph = buildCometSponsorshipGraph(await response.json());
+    observatoryState.cometNyms = indexCometNyms(observatoryState.cometSponsorshipGraph);
+    const ownPatp = observatoryState.observatoryOur?.patp ?? our;
+    const selectable = observatoryState.cometSponsorshipGraph.flatMap((comet) =>
       comet.patp === ownPatp ? comet.sponsees : [comet]);
-    explorerState.selectedCometPatp = selectable[0]?.patp ?? null;
-    explorerState.cometScryError = null;
-    scryCometPeer(explorerState.selectedCometPatp);
-    explorerState.cometRefreshState = 'success';
+    observatoryState.selectedCometPatp = selectable[0]?.patp ?? null;
+    observatoryState.cometScryError = null;
+    scryCometPeer(observatoryState.selectedCometPatp);
+    observatoryState.cometRefreshState = 'success';
     cometRefreshFeedbackTimer = setTimeout(() => {
       cometRefreshFeedbackTimer = null;
-      explorerState.cometRefreshState = 'idle';
-      renderUrbitExplorer();
+      observatoryState.cometRefreshState = 'idle';
+      renderUrbitObservatory();
     }, 360);
   } catch (error) {
-    explorerState.cometRefreshState = 'idle';
-    explorerState.cometScryError = 'Unable to load comets from Observatory.';
+    observatoryState.cometRefreshState = 'idle';
+    observatoryState.cometScryError = 'Unable to load comets from Observatory.';
     console.error('Unable to load Observatory comets:', error);
   }
-  renderUrbitExplorer();
+  renderUrbitObservatory();
 }
 
 async function scryCometPeer(patp) {
-  if (!patp || explorerState.cometPeers.has(patp) || explorerState.pendingCometPeers.has(patp)) return;
-  explorerState.pendingCometPeers.add(patp);
-  explorerState.cometPeerErrors.delete(patp);
+  if (!patp || observatoryState.cometPeers.has(patp) || observatoryState.pendingCometPeers.has(patp)) return;
+  observatoryState.pendingCometPeers.add(patp);
+  observatoryState.cometPeerErrors.delete(patp);
   try {
     const response = await fetch(`${window.location.origin}/~/scry/observatory/peer/${encodeURIComponent(patp)}.json`);
     // The vane/agent has no known legacy peer record for this identity.
     if (response.status === 404) {
-      explorerState.cometPeers.set(patp, null);
+      observatoryState.cometPeers.set(patp, null);
     } else {
       if (!response.ok) throw new Error(`Peer scry failed with status ${response.status}`);
       const peer = await response.json();
       if (peer !== null && (typeof peer !== 'object' || Array.isArray(peer))) {
         throw new Error('Expected Observatory peer data');
       }
-      explorerState.cometPeers.set(patp, peer);
+      observatoryState.cometPeers.set(patp, peer);
     }
   } catch (error) {
-    explorerState.cometPeerErrors.set(patp, 'Unable to load networking data.');
+    observatoryState.cometPeerErrors.set(patp, 'Unable to load networking data.');
     console.error(`Unable to load Observatory peer ${patp}:`, error);
   } finally {
-    explorerState.pendingCometPeers.delete(patp);
+    observatoryState.pendingCometPeers.delete(patp);
     // An older response may populate its cache, but never replaces the
     // details belonging to the comet the user has since selected.
-    if (explorerState.selectedCometPatp === patp) renderUrbitExplorer();
+    if (observatoryState.selectedCometPatp === patp) renderUrbitObservatory();
   }
 }
 
@@ -298,8 +298,8 @@ async function scryNetwork() {
     const network = await response.json();
     if (network !== 'mainnet' && network !== 'regtest') return false;
 
-    explorerState.network = network;
-    renderBitcoinExplorer();
+    observatoryState.network = network;
+    renderBitcoinObservatory();
     return true;
   } catch {
     return false;
@@ -318,15 +318,15 @@ async function connectToShip() {
   eventSource = new EventSource(channelPath);
   eventSource.addEventListener('message', handleChannelStream);
   eventSource.addEventListener('error', () => {
-    if (eventSource.readyState !== EventSource.CONNECTING || explorerState.shipReconnecting) return;
-    explorerState.shipReconnecting = true;
-    renderBitcoinExplorer();
+    if (eventSource.readyState !== EventSource.CONNECTING || observatoryState.shipReconnecting) return;
+    observatoryState.shipReconnecting = true;
+    renderBitcoinObservatory();
   });
   eventSource.addEventListener('open', () => {
     refreshIsSynced();
-    if (!explorerState.shipReconnecting) return;
-    explorerState.shipReconnecting = false;
-    renderBitcoinExplorer();
+    if (!observatoryState.shipReconnecting) return;
+    observatoryState.shipReconnecting = false;
+    renderBitcoinObservatory();
   });
   updateBestFilterHeaderPolling();
 }
@@ -346,16 +346,16 @@ async function handleChannelStream(event) {
   } else if (update.type === 'is-synced') {
     handleIsSynced(update.data);
   } else if (update.type === 'mempool-is-active') {
-    if (typeof update.data === 'boolean' && update.data !== explorerState.mempoolIsActive) {
-      const firstUpdate = explorerState.mempoolIsActive === null;
-      explorerState.mempoolIsActive = update.data;
+    if (typeof update.data === 'boolean' && update.data !== observatoryState.mempoolIsActive) {
+      const firstUpdate = observatoryState.mempoolIsActive === null;
+      observatoryState.mempoolIsActive = update.data;
       if (firstUpdate && update.data) {
-        explorerState.selectedTab = { type: 'mempool' };
+        observatoryState.selectedTab = { type: 'mempool' };
       }
       if (update.data && !subPathsToActIds['/mempool']) {
         sendActions([makeSubscribe('/mempool')]);
       }
-      if (['mempool', 'config'].includes(explorerState.selectedTab.type)) renderBitcoinExplorer();
+      if (['mempool', 'config'].includes(observatoryState.selectedTab.type)) renderBitcoinObservatory();
     }
   } else if (update.type === 'mempool') {
     handleMempool(update.data);
@@ -414,23 +414,23 @@ function deleteMempoolTimeEntry(index, wtxid, entry) {
 }
 
 function clearMempoolDeparture(wtxid) {
-  const departure = explorerState.mempoolDepartures.get(wtxid);
+  const departure = observatoryState.mempoolDepartures.get(wtxid);
   if (!departure) return;
   clearTimeout(departure.timer);
-  explorerState.mempoolDepartures.delete(wtxid);
+  observatoryState.mempoolDepartures.delete(wtxid);
 }
 
 function animateMempoolDeletion(wtxid, entry, reason) {
   if (!entry || !['evicted', 'confirmed'].includes(reason) ||
-      explorerState.networkPage !== 'bitcoin' || explorerState.selectedTab.type !== 'mempool' ||
-      explorerState.mempoolIsActive !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const range = mempoolSpectrogramRange(explorerState);
+      observatoryState.networkPage !== 'bitcoin' || observatoryState.selectedTab.type !== 'mempool' ||
+      observatoryState.mempoolIsActive !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const range = mempoolSpectrogramRange(observatoryState);
   if (Number(entry.time) < range.start || Number(entry.time) > range.end) return;
   const departure = { entry, reason, startedAt: Date.now() };
-  explorerState.mempoolDepartures.set(wtxid, departure);
+  observatoryState.mempoolDepartures.set(wtxid, departure);
   departure.timer = setTimeout(() => {
-    if (explorerState.mempoolDepartures.get(wtxid) !== departure) return;
-    explorerState.mempoolDepartures.delete(wtxid);
+    if (observatoryState.mempoolDepartures.get(wtxid) !== departure) return;
+    observatoryState.mempoolDepartures.delete(wtxid);
     scheduleNetworkPanelRender(['mempool']);
   }, reason === 'confirmed' ? 800 : 550);
 }
@@ -438,26 +438,26 @@ function animateMempoolDeletion(wtxid, entry, reason) {
 function handleMempool(update) {
   if (!update || typeof update.type !== 'string') return;
   if (update.type === 'all' && Array.isArray(update.mempool)) {
-    for (const wtxid of explorerState.mempoolDepartures.keys()) clearMempoolDeparture(wtxid);
-    explorerState.mempool = new Map();
+    for (const wtxid of observatoryState.mempoolDepartures.keys()) clearMempoolDeparture(wtxid);
+    observatoryState.mempool = new Map();
     for (const item of update.mempool) {
       if (item && typeof item.wtxid === 'string' && item.entry) {
-        explorerState.mempool.set(item.wtxid, item.entry);
+        observatoryState.mempool.set(item.wtxid, item.entry);
       }
     }
-    explorerState.mempoolByTime = buildMempoolTimeIndex(explorerState.mempool);
+    observatoryState.mempoolByTime = buildMempoolTimeIndex(observatoryState.mempool);
   } else if (update.type === 'put' && typeof update.wtxid === 'string' && update.entry) {
     clearMempoolDeparture(update.wtxid);
-    explorerState.mempool ??= new Map();
-    deleteMempoolTimeEntry(explorerState.mempoolByTime, update.wtxid, explorerState.mempool.get(update.wtxid));
-    explorerState.mempool.set(update.wtxid, update.entry);
-    putMempoolTimeEntry(explorerState.mempoolByTime, update.wtxid, update.entry);
+    observatoryState.mempool ??= new Map();
+    deleteMempoolTimeEntry(observatoryState.mempoolByTime, update.wtxid, observatoryState.mempool.get(update.wtxid));
+    observatoryState.mempool.set(update.wtxid, update.entry);
+    putMempoolTimeEntry(observatoryState.mempoolByTime, update.wtxid, update.entry);
   } else if (update.type === 'del' && Array.isArray(update.dels)) {
     for (const item of update.dels) {
       if (item && typeof item.wtxid === 'string') {
-        const entry = explorerState.mempool?.get(item.wtxid);
-        deleteMempoolTimeEntry(explorerState.mempoolByTime, item.wtxid, entry);
-        explorerState.mempool?.delete(item.wtxid);
+        const entry = observatoryState.mempool?.get(item.wtxid);
+        deleteMempoolTimeEntry(observatoryState.mempoolByTime, item.wtxid, entry);
+        observatoryState.mempool?.delete(item.wtxid);
         animateMempoolDeletion(item.wtxid, entry, item.reason);
       }
     }
@@ -489,18 +489,18 @@ function peerKey(address) {
 function cachePeer(address, info) {
   if (!address || !info) return;
   const key = peerKey(address);
-  explorerState.peers ??= new Map();
-  explorerState.peers.set(key, { key, address, info });
-  if (!explorerState.peerConnectAddress.trim() || !explorerState.peerConnectPort.trim()) return;
+  observatoryState.peers ??= new Map();
+  observatoryState.peers.set(key, { key, address, info });
+  if (!observatoryState.peerConnectAddress.trim() || !observatoryState.peerConnectPort.trim()) return;
   try {
-    const enteredAddress = parsePeerIp(explorerState.peerConnectAddress);
-    const port = explorerState.peerConnectPort.trim();
+    const enteredAddress = parsePeerIp(observatoryState.peerConnectAddress);
+    const port = observatoryState.peerConnectPort.trim();
     if (/^[0-9]+$/.test(port)) {
       enteredAddress.port = Number(port);
       if (peerKey(enteredAddress) === key) {
-        explorerState.peerConnectAddress = '';
-        explorerState.peerConnectPort = '';
-        explorerState.peerConnectError = null;
+        observatoryState.peerConnectAddress = '';
+        observatoryState.peerConnectPort = '';
+        observatoryState.peerConnectError = null;
       }
     }
   } catch {
@@ -509,19 +509,19 @@ function cachePeer(address, info) {
 }
 
 function updateStatusModule() {
-  if (explorerState.networkPage !== 'bitcoin') return;
+  if (observatoryState.networkPage !== 'bitcoin') return;
   const status = document.querySelector('[data-render-key="status-module"]');
   if (status) reconcileNode(status, StatusModule());
 }
 
 function scheduleNetworkPanelRender(tabs) {
-  if (explorerState.networkPage !== 'bitcoin') return;
+  if (observatoryState.networkPage !== 'bitcoin') return;
   for (const tab of tabs) dirtyNetworkTabs.add(tab);
   if (networkPanelFrame !== null) return;
   networkPanelFrame = requestAnimationFrame(() => {
     networkPanelFrame = null;
-    if (explorerState.networkPage !== 'bitcoin') return;
-    const tab = explorerState.selectedTab.type;
+    if (observatoryState.networkPage !== 'bitcoin') return;
+    const tab = observatoryState.selectedTab.type;
     const needsRender = dirtyNetworkTabs.has(tab);
     dirtyNetworkTabs.clear();
     if (!needsRender) return;
@@ -529,56 +529,56 @@ function scheduleNetworkPanelRender(tabs) {
     if (tab === 'mempool') {
       captureMempoolScrollPosition();
       const panel = document.querySelector('[data-render-key="mempool-panel"]');
-      if (panel) reconcileNode(panel, MempoolPanel(explorerState));
+      if (panel) reconcileNode(panel, MempoolPanel(observatoryState));
       positionMempoolSpectrogram();
       return;
     }
     const panel = document.querySelector('[data-render-key="peers-panel"]');
     if (!panel) return;
     reconcileNode(panel, PeersPanel(
-      explorerState.peers, explorerState.addresses, explorerState.blacklist, tab
+      observatoryState.peers, observatoryState.addresses, observatoryState.blacklist, tab
     ));
   });
 }
 
 function handlePeers(peersUpdate) {
   if (!peersUpdate || typeof peersUpdate.type !== 'string') return;
-  const wasNetworkConnected = hasNetworkConnection(explorerState);
+  const wasNetworkConnected = hasNetworkConnection(observatoryState);
 
   if (peersUpdate.type === 'all') {
-    explorerState.peers = new Map();
+    observatoryState.peers = new Map();
     for (const peer of peersUpdate.peers ?? []) {
       cachePeer(peer.address, peer.info);
     }
-    for (const key of explorerState.pendingPeerDisconnects) {
-      if (!explorerState.peers.has(key)) {
-        explorerState.pendingPeerDisconnects.delete(key);
+    for (const key of observatoryState.pendingPeerDisconnects) {
+      if (!observatoryState.peers.has(key)) {
+        observatoryState.pendingPeerDisconnects.delete(key);
       }
     }
-    if (explorerState.peers.size === 0) explorerState.peers = null;
-    for (const key of explorerState.peerSettingsOpen) {
-      if (!explorerState.peers?.has(key)) explorerState.peerSettingsOpen.delete(key);
+    if (observatoryState.peers.size === 0) observatoryState.peers = null;
+    for (const key of observatoryState.peerSettingsOpen) {
+      if (!observatoryState.peers?.has(key)) observatoryState.peerSettingsOpen.delete(key);
     }
-    for (const key of explorerState.peerBanForms.keys()) {
-      if (!explorerState.peers?.has(key)) explorerState.peerBanForms.delete(key);
+    for (const key of observatoryState.peerBanForms.keys()) {
+      if (!observatoryState.peers?.has(key)) observatoryState.peerBanForms.delete(key);
     }
   } else if (peersUpdate.type === 'put') {
     cachePeer(peersUpdate.address, peersUpdate.info);
   } else if (peersUpdate.type === 'del' && peersUpdate.address) {
     const key = peerKey(peersUpdate.address);
-    explorerState.pendingPeerDisconnects.delete(key);
-    explorerState.peerSettingsOpen.delete(key);
-    explorerState.peerBanForms.delete(key);
-    explorerState.peers?.delete(key);
-    if (explorerState.peers?.size === 0) explorerState.peers = null;
+    observatoryState.pendingPeerDisconnects.delete(key);
+    observatoryState.peerSettingsOpen.delete(key);
+    observatoryState.peerBanForms.delete(key);
+    observatoryState.peers?.delete(key);
+    if (observatoryState.peers?.size === 0) observatoryState.peers = null;
   } else {
     return;
   }
 
-  for (const key of explorerState.pendingPeerConnects) {
-    if (explorerState.peers?.has(key)) explorerState.pendingPeerConnects.delete(key);
+  for (const key of observatoryState.pendingPeerConnects) {
+    if (observatoryState.peers?.has(key)) observatoryState.pendingPeerConnects.delete(key);
   }
-  if (wasNetworkConnected !== hasNetworkConnection(explorerState)) {
+  if (wasNetworkConnected !== hasNetworkConnection(observatoryState)) {
     updateStatusModule();
     refreshIsSynced();
   }
@@ -588,32 +588,32 @@ function handlePeers(peersUpdate) {
 function cacheAddress(address, info) {
   if (!address || !info) return;
   const key = peerKey(address);
-  explorerState.addresses ??= new Map();
-  explorerState.addresses.set(key, { key, address, info });
+  observatoryState.addresses ??= new Map();
+  observatoryState.addresses.set(key, { key, address, info });
 }
 
 function handleAddresses(addressesUpdate) {
   if (!addressesUpdate || typeof addressesUpdate.type !== 'string') return;
 
   if (addressesUpdate.type === 'all') {
-    explorerState.addresses = new Map();
+    observatoryState.addresses = new Map();
     for (const address of addressesUpdate.addresses ?? []) {
       cacheAddress(address.address, address.info);
     }
   } else if (addressesUpdate.type === 'put') {
     cacheAddress(addressesUpdate.address, addressesUpdate.info);
   } else if (addressesUpdate.type === 'del' && addressesUpdate.address) {
-    explorerState.addresses ??= new Map();
-    explorerState.addresses.delete(peerKey(addressesUpdate.address));
+    observatoryState.addresses ??= new Map();
+    observatoryState.addresses.delete(peerKey(addressesUpdate.address));
   } else {
     return;
   }
 
-  for (const key of explorerState.addressSettingsOpen) {
-    if (!explorerState.addresses?.has(key)) explorerState.addressSettingsOpen.delete(key);
+  for (const key of observatoryState.addressSettingsOpen) {
+    if (!observatoryState.addresses?.has(key)) observatoryState.addressSettingsOpen.delete(key);
   }
-  for (const key of explorerState.addressBanForms.keys()) {
-    if (!explorerState.addresses?.has(key)) explorerState.addressBanForms.delete(key);
+  for (const key of observatoryState.addressBanForms.keys()) {
+    if (!observatoryState.addresses?.has(key)) observatoryState.addressBanForms.delete(key);
   }
   scheduleNetworkPanelRender(['addresses']);
 }
@@ -621,35 +621,35 @@ function handleAddresses(addressesUpdate) {
 function cacheBlacklistEntry(address, info) {
   if (!address || !info) return;
   const key = peerKey(address);
-  explorerState.blacklist ??= new Map();
-  explorerState.blacklist.set(key, { key, address, info });
+  observatoryState.blacklist ??= new Map();
+  observatoryState.blacklist.set(key, { key, address, info });
 }
 
 function handleBlacklist(blacklistUpdate) {
   if (!blacklistUpdate || typeof blacklistUpdate.type !== 'string') return;
 
   if (blacklistUpdate.type === 'all') {
-    explorerState.blacklist = new Map();
+    observatoryState.blacklist = new Map();
     for (const entry of blacklistUpdate.blacklist ?? []) {
       cacheBlacklistEntry(entry.address, entry.info);
     }
   } else if (blacklistUpdate.type === 'put') {
     cacheBlacklistEntry(blacklistUpdate.address, blacklistUpdate.info);
   } else if (blacklistUpdate.type === 'del' && blacklistUpdate.address) {
-    explorerState.blacklist ??= new Map();
-    explorerState.blacklist.delete(peerKey(blacklistUpdate.address));
+    observatoryState.blacklist ??= new Map();
+    observatoryState.blacklist.delete(peerKey(blacklistUpdate.address));
   } else {
     return;
   }
 
-  for (const key of explorerState.pendingPeerUnbans) {
-    if (!explorerState.blacklist?.has(key)) {
-      explorerState.pendingPeerUnbans.delete(key);
-      explorerState.blacklistSettingsOpen.delete(key);
+  for (const key of observatoryState.pendingPeerUnbans) {
+    if (!observatoryState.blacklist?.has(key)) {
+      observatoryState.pendingPeerUnbans.delete(key);
+      observatoryState.blacklistSettingsOpen.delete(key);
     }
   }
-  for (const key of explorerState.blacklistSettingsOpen) {
-    if (!explorerState.blacklist?.has(key)) explorerState.blacklistSettingsOpen.delete(key);
+  for (const key of observatoryState.blacklistSettingsOpen) {
+    if (!observatoryState.blacklist?.has(key)) observatoryState.blacklistSettingsOpen.delete(key);
   }
   scheduleNetworkPanelRender(['blacklist']);
 }
@@ -657,10 +657,10 @@ function handleBlacklist(blacklistUpdate) {
 function handleIsSynced(isSynced) {
   syncStatusRevision++;
   const nextIsSynced = isSynced === true;
-  const syncStatusChanged = explorerState.isSynced !== nextIsSynced;
-  explorerState.isSynced = nextIsSynced;
+  const syncStatusChanged = observatoryState.isSynced !== nextIsSynced;
+  observatoryState.isSynced = nextIsSynced;
 
-  if (explorerState.isSynced) {
+  if (observatoryState.isSynced) {
     stopBestBlockPolling();
     subscribeToBestBlock();
   } else {
@@ -669,7 +669,7 @@ function handleIsSynced(isSynced) {
   }
 
   updateBestFilterHeaderPolling();
-  if (syncStatusChanged) renderBitcoinExplorer();
+  if (syncStatusChanged) renderBitcoinObservatory();
   else updateStatusModule();
 }
 
@@ -695,7 +695,7 @@ function stopBestBlockPolling() {
 }
 
 function scheduleBestBlockPoll() {
-  if (explorerState.isSynced || bestBlockPollTimer !== null) return;
+  if (observatoryState.isSynced || bestBlockPollTimer !== null) return;
 
   bestBlockPollTimer = setTimeout(() => {
     bestBlockPollTimer = null;
@@ -704,7 +704,7 @@ function scheduleBestBlockPoll() {
 }
 
 function startBestBlockPolling() {
-  if (explorerState.isSynced ||
+  if (observatoryState.isSynced ||
       bestBlockPollInFlight ||
       bestBlockPollTimer !== null) {
     return;
@@ -729,7 +729,7 @@ async function refreshIsSynced() {
 }
 
 async function pollBestBlock() {
-  if (explorerState.isSynced || bestBlockPollInFlight) return;
+  if (observatoryState.isSynced || bestBlockPollInFlight) return;
 
   bestBlockPollInFlight = true;
 
@@ -743,7 +743,7 @@ async function pollBestBlock() {
       await response.json(),
       'best-block'
     );
-    if (!explorerState.isSynced) {
+    if (!observatoryState.isSynced) {
       handleBestBlockUpdate(bestBlockJson, { requireVisibleTip: true });
     }
   } catch {
@@ -756,7 +756,7 @@ async function pollBestBlock() {
 }
 
 function shouldPollBestFilterHeader() {
-  const { isSynced, bestBlock, bestFilterHeader } = explorerState;
+  const { isSynced, bestBlock, bestFilterHeader } = observatoryState;
   return !(isSynced === true && bestBlock && bestFilterHeader &&
     bestFilterHeader.height === bestBlock.height &&
     bestFilterHeader.hash === bestBlock.hash);
@@ -805,9 +805,9 @@ async function pollBestFilterHeader() {
       throw new Error('Unexpected best filter header scry response');
     }
 
-    explorerState.bestFilterHeader = { height, hash };
+    observatoryState.bestFilterHeader = { height, hash };
     requestPendingFilterHeaders();
-    renderBitcoinExplorer();
+    renderBitcoinObservatory();
   } catch {
     // A later poll will retry until syncing is complete and both tips match.
   } finally {
@@ -818,11 +818,11 @@ async function pollBestFilterHeader() {
 
 function headerRowIsAtStart() {
   const row = document.querySelector('.block-header-row');
-  return row ? row.scrollLeft <= 1 : explorerState.bitcoinHeaderAtStart;
+  return row ? row.scrollLeft <= 1 : observatoryState.bitcoinHeaderAtStart;
 }
 
 function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
-  const previousBestBlock = explorerState.bestBlock;
+  const previousBestBlock = observatoryState.bestBlock;
   const nextBestBlock = {
     height: Number(bestBlockJson['block-height']),
     hash: bestBlockJson['block-hash']
@@ -831,34 +831,34 @@ function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
     previousBestBlock.height !== nextBestBlock.height ||
     previousBestBlock.hash !== nextBestBlock.hash;
 
-  explorerState.bestBlock = nextBestBlock;
-  if (explorerState.highestViewedHeaderHeight === null) {
-    explorerState.highestViewedHeaderHeight = nextBestBlock.height;
+  observatoryState.bestBlock = nextBestBlock;
+  if (observatoryState.highestViewedHeaderHeight === null) {
+    observatoryState.highestViewedHeaderHeight = nextBestBlock.height;
   }
   updateBestFilterHeaderPolling();
   if (!bestBlockChanged) return;
 
-  if (!explorerState.headerWindow) {
+  if (!observatoryState.headerWindow) {
     const lowestHeight = Math.max(
       0,
-      explorerState.bestBlock.height - headerBatchSize + 1
+      observatoryState.bestBlock.height - headerBatchSize + 1
     );
     setHeaderWindow({
-      highestHeight: explorerState.bestBlock.height,
+      highestHeight: observatoryState.bestBlock.height,
       lowestHeight
     });
     return;
   }
 
-  const wasAtTip = explorerState.headerWindow.highestHeight ===
+  const wasAtTip = observatoryState.headerWindow.highestHeight ===
       previousBestBlock?.height &&
     (!requireVisibleTip || headerRowIsAtStart());
 
   if (wasAtTip) {
-    const highestHeight = explorerState.bestBlock.height;
-    let lowestHeight = explorerState.headerWindow.lowestHeight > highestHeight
+    const highestHeight = observatoryState.bestBlock.height;
+    let lowestHeight = observatoryState.headerWindow.lowestHeight > highestHeight
       ? Math.max(0, highestHeight - headerBatchSize + 1)
-      : explorerState.headerWindow.lowestHeight;
+      : observatoryState.headerWindow.lowestHeight;
 
     if (highestHeight - lowestHeight + 1 > headerWindowSize) {
       lowestHeight = highestHeight - headerWindowSize + 1;
@@ -869,17 +869,17 @@ function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
       requireVisibleTip ? null : captureHeaderScrollAnchor()
     );
   } else {
-    renderBitcoinExplorer();
+    renderBitcoinObservatory();
   }
 
   const mayBeReorg = previousBestBlock &&
-    explorerState.bestBlock.height <= previousBestBlock.height &&
-    previousBestBlock.hash !== explorerState.bestBlock.hash;
+    observatoryState.bestBlock.height <= previousBestBlock.height &&
+    previousBestBlock.hash !== observatoryState.bestBlock.hash;
 
   if (mayBeReorg) {
     requestHeaderRange(
-      Math.max(0, explorerState.bestBlock.height - headerBatchSize + 1),
-      explorerState.bestBlock.height,
+      Math.max(0, observatoryState.bestBlock.height - headerBatchSize + 1),
+      observatoryState.bestBlock.height,
       true
     );
   }
@@ -898,16 +898,16 @@ function handleBestBlockUpdate(bestBlockUpdate, options = {}) {
   for (const staleBlock of bestBlockUpdate['stale-branch'] ?? []) {
     const height = Number(staleBlock['block-height']);
     const hash = staleBlock['block-hash'];
-    explorerState.headers.delete(hash);
-    explorerState.blocks.delete(hash);
-    explorerState.openBlocks.delete(hash);
-    explorerState.blockTransactionPages.delete(hash);
-    if (explorerState.headerHashesByHeight.get(height) === hash) {
-      explorerState.headerHashesByHeight.delete(height);
+    observatoryState.headers.delete(hash);
+    observatoryState.blocks.delete(hash);
+    observatoryState.openBlocks.delete(hash);
+    observatoryState.blockTransactionPages.delete(hash);
+    if (observatoryState.headerHashesByHeight.get(height) === hash) {
+      observatoryState.headerHashesByHeight.delete(height);
     }
-    if (explorerState.selectedTab.type === 'block' &&
-        explorerState.selectedTab.hash === hash) {
-      explorerState.selectedTab = { type: 'peers' };
+    if (observatoryState.selectedTab.type === 'block' &&
+        observatoryState.selectedTab.hash === hash) {
+      observatoryState.selectedTab = { type: 'peers' };
     }
   }
 
@@ -924,10 +924,10 @@ function formatHoonHex(hex) {
 
 function handleBlockHeader(headerJson) {
   if (!headerJson) {
-    const pendingSearch = explorerState.pendingHeaderSearch;
-    explorerState.pendingHeaderSearch = null;
-    explorerState.headerSearchError = 'Unknown block hash';
-    renderBitcoinExplorer(pendingSearch?.scrollAnchor ?? null);
+    const pendingSearch = observatoryState.pendingHeaderSearch;
+    observatoryState.pendingHeaderSearch = null;
+    observatoryState.headerSearchError = 'Unknown block hash';
+    renderBitcoinObservatory(pendingSearch?.scrollAnchor ?? null);
     return;
   }
 
@@ -936,26 +936,26 @@ function handleBlockHeader(headerJson) {
   const height = Number(blockInfo['block-height']);
   const header = normalizeBlockHeader(blockInfo, blockHeader);
 
-  explorerState.headers.set(header.hash, header);
-  explorerState.headerHashesByHeight.set(height, header.hash);
-  explorerState.pendingHeaderHeights.delete(height);
+  observatoryState.headers.set(header.hash, header);
+  observatoryState.headerHashesByHeight.set(height, header.hash);
+  observatoryState.pendingHeaderHeights.delete(height);
 
-  const pendingSearch = explorerState.pendingHeaderSearch;
+  const pendingSearch = observatoryState.pendingHeaderSearch;
   const resolvesSearch = pendingSearch && (
     (pendingSearch.type === 'height' && pendingSearch.value === height) ||
     (pendingSearch.type === 'hash' && pendingSearch.value === header.hash)
   );
 
   if (resolvesSearch) {
-    explorerState.pendingHeaderSearch = null;
-    explorerState.headerSearchQuery = '';
-    explorerState.headerSearchError = null;
+    observatoryState.pendingHeaderSearch = null;
+    observatoryState.headerSearchQuery = '';
+    observatoryState.headerSearchError = null;
     setSelectedBlock(header);
     centerHeaderWindow(height);
     return;
   }
 
-  if (headerWindowHasHeight(height)) renderBitcoinExplorer();
+  if (headerWindowHasHeight(height)) renderBitcoinObservatory();
 }
 
 async function scryBlockHeader(path) {
@@ -973,17 +973,17 @@ async function scryBlockHeader(path) {
 }
 
 function handleHeaderScryError(type, value) {
-  if (type === 'height') explorerState.pendingHeaderHeights.delete(value);
+  if (type === 'height') observatoryState.pendingHeaderHeights.delete(value);
 
-  const pendingSearch = explorerState.pendingHeaderSearch;
+  const pendingSearch = observatoryState.pendingHeaderSearch;
   const failedSearch = pendingSearch &&
     pendingSearch.type === type &&
     pendingSearch.value === value;
   if (!failedSearch) return;
 
-  explorerState.pendingHeaderSearch = null;
-  explorerState.headerSearchError = 'Unable to load block header';
-  renderBitcoinExplorer(pendingSearch.scrollAnchor ?? null);
+  observatoryState.pendingHeaderSearch = null;
+  observatoryState.headerSearchError = 'Unable to load block header';
+  renderBitcoinObservatory(pendingSearch.scrollAnchor ?? null);
 }
 
 async function scryBlockHeaderByHeight(height) {
@@ -1017,10 +1017,10 @@ async function scryBlockHeaderByHash(blockHash) {
 function requestFilterHeaderByHeight(height) {
   if (!Number.isSafeInteger(height) || height < 0) return;
 
-  explorerState.pendingFilterHeaderHeights.add(height);
-  const bestFilterHeader = explorerState.bestFilterHeader;
+  observatoryState.pendingFilterHeaderHeights.add(height);
+  const bestFilterHeader = observatoryState.bestFilterHeader;
   if (!bestFilterHeader || height > bestFilterHeader.height ||
-      explorerState.filterHeaderHeightsInFlight.has(height)) {
+      observatoryState.filterHeaderHeightsInFlight.has(height)) {
     return;
   }
 
@@ -1028,13 +1028,13 @@ function requestFilterHeaderByHeight(height) {
 }
 
 function requestPendingFilterHeaders() {
-  for (const height of explorerState.pendingFilterHeaderHeights) {
+  for (const height of observatoryState.pendingFilterHeaderHeights) {
     requestFilterHeaderByHeight(height);
   }
 }
 
 async function scryFilterHeaderByHeight(height) {
-  explorerState.filterHeaderHeightsInFlight.add(height);
+  observatoryState.filterHeaderHeightsInFlight.add(height);
   try {
     const hoonHeight = formatHoonDecimal(height);
     const response = await fetch(
@@ -1052,22 +1052,22 @@ async function scryFilterHeaderByHeight(height) {
       throw new Error('Unexpected filter header scry response');
     }
 
-    explorerState.filterHeadersByHeight.set(height, filterHeader);
-    explorerState.pendingFilterHeaderHeights.delete(height);
+    observatoryState.filterHeadersByHeight.set(height, filterHeader);
+    observatoryState.pendingFilterHeaderHeights.delete(height);
     updateFilterHeaderLine(height);
   } catch {
     // Keep the height pending for the next filter tip poll or header request.
   } finally {
-    explorerState.filterHeaderHeightsInFlight.delete(height);
+    observatoryState.filterHeaderHeightsInFlight.delete(height);
   }
 }
 
 function requestHeaderRange(lowestHeight, highestHeight, force = false) {
   for (let height = highestHeight; height >= lowestHeight; height--) {
-    if (explorerState.pendingHeaderHeights.has(height)) continue;
-    if (!force && getHeaderByHeight(explorerState, height)) continue;
+    if (observatoryState.pendingHeaderHeights.has(height)) continue;
+    if (!force && getHeaderByHeight(observatoryState, height)) continue;
 
-    explorerState.pendingHeaderHeights.add(height);
+    observatoryState.pendingHeaderHeights.add(height);
     scryBlockHeaderByHeight(height);
   }
 }
@@ -1076,16 +1076,16 @@ function setHeaderWindow(
   headerWindow,
   scrollAnchor = captureHeaderScrollAnchor()
 ) {
-  explorerState.headerWindow = headerWindow;
+  observatoryState.headerWindow = headerWindow;
   requestHeaderRange(
     headerWindow.lowestHeight,
     headerWindow.highestHeight
   );
-  renderBitcoinExplorer(scrollAnchor);
+  renderBitcoinObservatory(scrollAnchor);
 }
 
 function headerWindowHasHeight(height) {
-  const headerWindow = explorerState.headerWindow;
+  const headerWindow = observatoryState.headerWindow;
   return headerWindow &&
     height >= headerWindow.lowestHeight &&
     height <= headerWindow.highestHeight;
@@ -1099,14 +1099,14 @@ function getHeaderByHeight(state, height) {
 function centerHeaderWindow(height) {
   const headersBeforeTarget = Math.floor(headerBatchSize / 2);
   let highestHeight = Math.min(
-    explorerState.bestBlock.height,
+    observatoryState.bestBlock.height,
     height + headersBeforeTarget
   );
   let lowestHeight = Math.max(0, highestHeight - headerBatchSize + 1);
 
   if (highestHeight - lowestHeight + 1 < headerBatchSize) {
     highestHeight = Math.min(
-      explorerState.bestBlock.height,
+      observatoryState.bestBlock.height,
       lowestHeight + headerBatchSize - 1
     );
   }
@@ -1128,7 +1128,7 @@ function centerHeaderCard(height) {
 }
 
 function showHeaderSearchError(message) {
-  explorerState.headerSearchError = message;
+  observatoryState.headerSearchError = message;
 
   const input = document.querySelector('.block-search');
   const error = document.querySelector('.block-search-error');
@@ -1140,10 +1140,10 @@ function handleHeaderSearch(event) {
   event.preventDefault();
 
   const query = event.currentTarget.elements['block-search'].value.trim();
-  explorerState.headerSearchQuery = query;
-  explorerState.headerSearchError = null;
+  observatoryState.headerSearchQuery = query;
+  observatoryState.headerSearchError = null;
 
-  if (!explorerState.bestBlock) {
+  if (!observatoryState.bestBlock) {
     showHeaderSearchError('Waiting for the best block');
     return;
   }
@@ -1169,7 +1169,7 @@ function handleHeaderSearch(event) {
       showHeaderSearchError('Block height is too large');
       return;
     }
-    if (value > explorerState.bestBlock.height) {
+    if (value > observatoryState.bestBlock.height) {
       showHeaderSearchError('Block height is above the best block');
       return;
     }
@@ -1180,22 +1180,22 @@ function handleHeaderSearch(event) {
   }
 
   const header = type === 'hash'
-    ? explorerState.headers.get(value)
-    : getHeaderByHeight(explorerState, value);
+    ? observatoryState.headers.get(value)
+    : getHeaderByHeight(observatoryState, value);
 
   if (header) {
-    explorerState.headerSearchQuery = '';
+    observatoryState.headerSearchQuery = '';
     setSelectedBlock(header);
     centerHeaderWindow(header.height);
     return;
   }
 
-  explorerState.pendingHeaderSearch = {
+  observatoryState.pendingHeaderSearch = {
     type,
     value,
     scrollAnchor: captureHeaderScrollAnchor()
   };
-  renderBitcoinExplorer(null);
+  renderBitcoinObservatory(null);
 
   if (type === 'height') {
     requestHeaderRange(value, value);
@@ -1223,19 +1223,19 @@ function handleBlock(blockJson) {
   const block = blockJson.block;
   const height = Number(blockInfo['block-height']);
 
-  explorerState.blocks.set(blockInfo['block-hash'], {
+  observatoryState.blocks.set(blockInfo['block-hash'], {
     height,
     hash: blockInfo['block-hash'],
     transactions: block.txs
   });
-  explorerState.pendingBlocks.delete(blockInfo['block-hash']);
+  observatoryState.pendingBlocks.delete(blockInfo['block-hash']);
 
   if (getSelectedBlock()?.hash === blockInfo['block-hash']) {
-    renderBitcoinExplorer();
+    renderBitcoinObservatory();
   }
 }
 
-function getSelectedBlock(state = explorerState) {
+function getSelectedBlock(state = observatoryState) {
   return state.selectedTab.type === 'block'
     ? state.openBlocks.get(state.selectedTab.hash) ?? null
     : null;
@@ -1243,19 +1243,19 @@ function getSelectedBlock(state = explorerState) {
 
 function selectBlock(header) {
   setSelectedBlock(header);
-  renderBitcoinExplorer();
+  renderBitcoinObservatory();
 }
 
 function setSelectedBlock(header) {
-  explorerState.openBlocks.set(header.hash, header);
-  explorerState.selectedTab = { type: 'block', hash: header.hash };
-  if (!explorerState.blockTransactionPages.has(header.hash)) {
-    explorerState.blockTransactionPages.set(header.hash, 0);
+  observatoryState.openBlocks.set(header.hash, header);
+  observatoryState.selectedTab = { type: 'block', hash: header.hash };
+  if (!observatoryState.blockTransactionPages.has(header.hash)) {
+    observatoryState.blockTransactionPages.set(header.hash, 0);
   }
 
-  if (!explorerState.blocks.has(header.hash) &&
-      !explorerState.pendingBlocks.has(header.hash)) {
-    explorerState.pendingBlocks.add(header.hash);
+  if (!observatoryState.blocks.has(header.hash) &&
+      !observatoryState.pendingBlocks.has(header.hash)) {
+    observatoryState.pendingBlocks.add(header.hash);
     const hoonHeight = formatHoonDecimal(header.height);
     sendActions([makeSubscribe(`/block/height/${hoonHeight}`)]);
   }
@@ -1316,10 +1316,10 @@ function restoreHeaderScrollAnchor(scrollAnchor) {
 }
 
 function navigateHeaderWindow(direction, row) {
-  if (explorerState.pendingHeaderHeights.size > 0) return;
+  if (observatoryState.pendingHeaderHeights.size > 0) return;
 
-  const currentWindow = explorerState.headerWindow;
-  if (!currentWindow || !explorerState.bestBlock) return;
+  const currentWindow = observatoryState.headerWindow;
+  if (!currentWindow || !observatoryState.bestBlock) return;
 
   let highestHeight = currentWindow.highestHeight;
   let lowestHeight = currentWindow.lowestHeight;
@@ -1331,9 +1331,9 @@ function navigateHeaderWindow(direction, row) {
     const excessHeaders = highestHeight - lowestHeight + 1 - headerWindowSize;
     if (excessHeaders > 0) highestHeight -= excessHeaders;
   } else {
-    if (highestHeight >= explorerState.bestBlock.height) return;
+    if (highestHeight >= observatoryState.bestBlock.height) return;
     highestHeight = Math.min(
-      explorerState.bestBlock.height,
+      observatoryState.bestBlock.height,
       highestHeight + headerBatchSize
     );
 
@@ -1348,7 +1348,7 @@ function navigateHeaderWindow(direction, row) {
 }
 
 function scheduleViewedHeaderUpdate() {
-  if (explorerState.networkPage !== 'bitcoin') return;
+  if (observatoryState.networkPage !== 'bitcoin') return;
   if (headerViewedFrame !== null) return;
   headerViewedFrame = requestAnimationFrame(() => {
     headerViewedFrame = null;
@@ -1357,14 +1357,14 @@ function scheduleViewedHeaderUpdate() {
 }
 
 function updateViewedHeaderHeight() {
-  if (explorerState.networkPage !== 'bitcoin') return;
+  if (observatoryState.networkPage !== 'bitcoin') return;
   const row = document.querySelector('.block-header-row');
   if (!row || row.clientWidth === 0) return;
   const bounds = row.getBoundingClientRect();
   const left = bounds.left + row.clientLeft;
   const right = left + row.clientWidth;
   const cards = Array.from(row.querySelectorAll('[data-block-hash][data-block-height]'));
-  let highest = explorerState.highestViewedHeaderHeight ?? -1;
+  let highest = observatoryState.highestViewedHeaderHeight ?? -1;
   // Read positions before changing classes to avoid repeated layout work.
   for (const card of cards) {
     const edge = card.getBoundingClientRect().left;
@@ -1372,7 +1372,7 @@ function updateViewedHeaderHeight() {
       highest = Math.max(highest, Number(card.dataset.blockHeight));
     }
   }
-  if (highest >= 0) explorerState.highestViewedHeaderHeight = highest;
+  if (highest >= 0) observatoryState.highestViewedHeaderHeight = highest;
   for (const card of cards) {
     card.classList.toggle('block-header-card--new', Number(card.dataset.blockHeight) > highest);
   }
@@ -1383,8 +1383,8 @@ addEventListener('resize', scheduleViewedHeaderUpdate);
 function handleHeaderPanelScroll(row) {
   scheduleViewedHeaderUpdate();
   if (suppressHeaderScroll ||
-      explorerState.pendingHeaderSearch ||
-      explorerState.pendingHeaderHeights.size > 0) return;
+      observatoryState.pendingHeaderSearch ||
+      observatoryState.pendingHeaderHeights.size > 0) return;
 
   const threshold = Math.min(240, row.clientWidth * 0.3);
   const isNearOlderEdge = row.scrollLeft + row.clientWidth >=
@@ -1399,8 +1399,8 @@ function handleHeaderPanelScroll(row) {
 }
 
 function updateBestBlockButtonVisibility(row, button) {
-  const bestBlock = explorerState.bestBlock;
-  if (!bestBlock || explorerState.pendingHeaderSearch) {
+  const bestBlock = observatoryState.bestBlock;
+  if (!bestBlock || observatoryState.pendingHeaderSearch) {
     button.hidden = true;
     return;
   }
@@ -1427,31 +1427,31 @@ function scrollHeaderRowToStart() {
 }
 
 function selectBestBlock() {
-  const bestBlock = explorerState.bestBlock;
+  const bestBlock = observatoryState.bestBlock;
   if (!bestBlock) return;
 
   const indexedHeader = getHeaderByHeight(
-    explorerState,
+    observatoryState,
     bestBlock.height
   );
-  const header = explorerState.headers.get(bestBlock.hash) ??
+  const header = observatoryState.headers.get(bestBlock.hash) ??
     (indexedHeader?.hash === bestBlock.hash ? indexedHeader : null);
 
   if (!header) {
-    explorerState.pendingHeaderSearch = {
+    observatoryState.pendingHeaderSearch = {
       type: 'height',
       value: bestBlock.height,
       scrollAnchor: captureHeaderScrollAnchor()
     };
-    renderBitcoinExplorer(null);
+    renderBitcoinObservatory(null);
     requestHeaderRange(bestBlock.height, bestBlock.height);
     return;
   }
 
   setSelectedBlock(header);
 
-  if (explorerState.headerWindow?.highestHeight === bestBlock.height) {
-    renderBitcoinExplorer(null);
+  if (observatoryState.headerWindow?.highestHeight === bestBlock.height) {
+    renderBitcoinObservatory(null);
     scrollHeaderRowToStart();
   } else {
     centerHeaderWindow(bestBlock.height);
@@ -1525,9 +1525,9 @@ function earthAddressJson(address) {
 }
 
 async function disconnectPeer(peer) {
-  if (explorerState.pendingPeerDisconnects.has(peer.key)) return;
+  if (observatoryState.pendingPeerDisconnects.has(peer.key)) return;
 
-  const ban = explorerState.peerBanForms.get(peer.key);
+  const ban = observatoryState.peerBanForms.get(peer.key);
   const isBanning = ban?.enabled === true;
   let action = 'disconnect-peer';
   let payload = earthAddressJson(peer.address);
@@ -1538,7 +1538,7 @@ async function disconnectPeer(peer) {
       : new Date(ban.expiration).getTime() - Date.now();
     if (expiration !== null && (!Number.isSafeInteger(expiration) || expiration <= 0)) {
       ban.error = 'Invalid time.';
-      renderBitcoinExplorer();
+      renderBitcoinObservatory();
       return;
     }
     action = 'ban-peer';
@@ -1550,8 +1550,8 @@ async function disconnectPeer(peer) {
     };
   }
 
-  explorerState.pendingPeerDisconnects.add(peer.key);
-  renderBitcoinExplorer();
+  observatoryState.pendingPeerDisconnects.add(peer.key);
+  renderBitcoinObservatory();
 
   try {
     const response = await sendActions([
@@ -1562,9 +1562,9 @@ async function disconnectPeer(peer) {
     }
   } catch (error) {
     console.error(error);
-    explorerState.pendingPeerDisconnects.delete(peer.key);
+    observatoryState.pendingPeerDisconnects.delete(peer.key);
     if (isBanning) ban.error = 'Unable to ban peer. Please try again.';
-    renderBitcoinExplorer();
+    renderBitcoinObservatory();
   }
 }
 
@@ -1587,22 +1587,22 @@ function makeChannelDelete() {
 
 // Background Bitcoin scries/subscriptions keep caches current without
 // rebuilding the Urbit page.  Observatory updates follow the same rule.
-function renderBitcoinExplorer(...args) {
-  if (explorerState.networkPage === 'bitcoin') renderExplorer(...args);
+function renderBitcoinObservatory(...args) {
+  if (observatoryState.networkPage === 'bitcoin') renderObservatory(...args);
 }
 
-function renderUrbitExplorer(...args) {
-  if (explorerState.networkPage === 'urbit') renderExplorer(...args);
+function renderUrbitObservatory(...args) {
+  if (observatoryState.networkPage === 'urbit') renderObservatory(...args);
 }
 
-function renderExplorer(scrollAnchor = captureHeaderScrollAnchor()) {
+function renderObservatory(scrollAnchor = captureHeaderScrollAnchor()) {
   captureMempoolScrollPosition();
   const hadCometGraph = Boolean(document.querySelector('.comet-network'));
   const nextRoot = element('div', {
-    key: 'explorer-root',
-    attributes: { id: 'explorer-root' }
-  }, [ExplorerApp(explorerState)]);
-  const root = document.getElementById('explorer-root');
+    key: 'observatory-root',
+    attributes: { id: 'observatory-root' }
+  }, [ObservatoryApp(observatoryState)]);
+  const root = document.getElementById('observatory-root');
 
   if (!root) {
     document.body.replaceChildren(nextRoot);
@@ -1617,9 +1617,9 @@ function renderExplorer(scrollAnchor = captureHeaderScrollAnchor()) {
   if (!hadCometGraph) {
     const viewport = document.querySelector('.comet-network');
     const selected = viewport?.querySelector('.comet-network__node--selected');
-    if (viewport && explorerState.cometGraphScroll) {
-      viewport.scrollLeft = explorerState.cometGraphScroll.left;
-      viewport.scrollTop = explorerState.cometGraphScroll.top;
+    if (viewport && observatoryState.cometGraphScroll) {
+      viewport.scrollLeft = observatoryState.cometGraphScroll.left;
+      viewport.scrollTop = observatoryState.cometGraphScroll.top;
     } else if (selected) {
       viewport.scrollLeft = selected.offsetLeft - viewport.clientWidth / 2;
       viewport.scrollTop = selected.offsetTop - viewport.clientHeight / 2;
@@ -1791,7 +1791,7 @@ function reconcileNode(currentNode, nextNode) {
 }
 
 function updateFilterHeaderLine(height) {
-  if (explorerState.networkPage !== 'bitcoin') return;
+  if (observatoryState.networkPage !== 'bitcoin') return;
   const card = document.querySelector(
     `.block-header-card[data-block-height="${height}"]`
   );
@@ -1802,7 +1802,7 @@ function updateFilterHeaderLine(height) {
 }
 
 function FilterHeaderLine(height, cardKey) {
-  const filterHeader = explorerState.filterHeadersByHeight.get(height);
+  const filterHeader = observatoryState.filterHeadersByHeight.get(height);
   return filterHeader
     ? element('p', {
       key: `${cardKey}:filter-header`,
@@ -1842,7 +1842,7 @@ function BlockHeaderCard(header, selectedBlock) {
 
   const isSelected = selectedBlock?.height === header.height &&
     selectedBlock.hash === header.hash;
-  const isNew = header.height > (explorerState.highestViewedHeaderHeight ?? -1);
+  const isNew = header.height > (observatoryState.highestViewedHeaderHeight ?? -1);
   const cardKey = `block-header:${header.hash}`;
   const card = element('article', {
     key: cardKey,
@@ -1890,10 +1890,10 @@ function BlockHeaderCard(header, selectedBlock) {
 }
 
 function StatusModule() {
-  const networkConnected = hasNetworkConnection(explorerState);
+  const networkConnected = hasNetworkConnection(observatoryState);
   const syncStatus = !networkConnected
     ? 'unsynced'
-    : explorerState.isSynced ? 'synced' : 'syncing';
+    : observatoryState.isSynced ? 'synced' : 'syncing';
   const syncStatusLabel = syncStatus.charAt(0).toUpperCase() +
     syncStatus.slice(1);
   return element('div', {
@@ -1904,7 +1904,7 @@ function StatusModule() {
       'aria-live': 'polite'
     }
   }, [
-    ...(explorerState.shipReconnecting ? [element('span', {
+    ...(observatoryState.shipReconnecting ? [element('span', {
       key: 'status-module:reconnecting',
       className: 'status-module__item status-module__item--reconnecting',
       text: 'Reconnecting to ship'
@@ -1913,8 +1913,8 @@ function StatusModule() {
       className: `status-module__item status-module__item--network-${
         networkConnected ? 'connected' : 'disconnected'
       }`,
-      text: explorerState.network
-        ? `Bitcoin ${formatNetworkName(explorerState.network)}`
+      text: observatoryState.network
+        ? `Bitcoin ${formatNetworkName(observatoryState.network)}`
         : 'Bitcoin Network'
     }),
     element('span', {
@@ -1932,19 +1932,19 @@ function BlockHeaderPanel(headers, selectedBlock) {
     attributes: {
       type: 'search',
       name: 'block-search',
-      value: explorerState.headerSearchQuery,
+      value: observatoryState.headerSearchQuery,
       placeholder: 'Search by block height or block hash',
       'aria-label': 'Search by block height or block hash',
       'aria-describedby': 'block-search-error',
-      'aria-invalid': explorerState.headerSearchError ? 'true' : 'false',
+      'aria-invalid': observatoryState.headerSearchError ? 'true' : 'false',
       autocomplete: 'off',
       spellcheck: 'false',
-      ...(explorerState.pendingHeaderSearch ? { disabled: '' } : {})
+      ...(observatoryState.pendingHeaderSearch ? { disabled: '' } : {})
     }
   });
   listen(searchInput, 'input', (event) => {
-    explorerState.headerSearchQuery = event.currentTarget.value;
-    explorerState.headerSearchError = null;
+    observatoryState.headerSearchQuery = event.currentTarget.value;
+    observatoryState.headerSearchError = null;
     event.currentTarget.setAttribute('aria-invalid', 'false');
     const error = document.getElementById('block-search-error');
     if (error) error.textContent = '';
@@ -1959,7 +1959,7 @@ function BlockHeaderPanel(headers, selectedBlock) {
     element('span', {
       key: 'block-search-error',
       className: 'block-search-error',
-      text: explorerState.headerSearchError ?? '',
+      text: observatoryState.headerSearchError ?? '',
       attributes: {
         id: 'block-search-error',
         'aria-live': 'polite'
@@ -1981,8 +1981,8 @@ function BlockHeaderPanel(headers, selectedBlock) {
     className: 'block-header-tip-button',
     attributes: {
       type: 'button',
-      'aria-label': explorerState.bestBlock
-        ? `Jump to best block ${explorerState.bestBlock.height}`
+      'aria-label': observatoryState.bestBlock
+        ? `Jump to best block ${observatoryState.bestBlock.height}`
         : 'Jump to the best block',
       title: 'Jump to the best block',
       hidden: ''
@@ -1997,8 +1997,8 @@ function BlockHeaderPanel(headers, selectedBlock) {
     element('span', {
       key: 'best-block-button:height',
       className: 'block-header-tip-button__height',
-      text: explorerState.bestBlock
-        ? Number(explorerState.bestBlock.height).toLocaleString()
+      text: observatoryState.bestBlock
+        ? Number(observatoryState.bestBlock.height).toLocaleString()
         : '—'
     })
   ]);
@@ -2241,10 +2241,10 @@ function TransactionCard(transaction, index, blockHash) {
 function changeTransactionPage(page, pageCount) {
   const block = getSelectedBlock();
   if (!block) return;
-  explorerState.blockTransactionPages.set(
+  observatoryState.blockTransactionPages.set(
     block.hash, Math.max(0, Math.min(page, pageCount - 1))
   );
-  renderBitcoinExplorer();
+  renderBitcoinObservatory();
 }
 
 function TransactionPaginationButton(key, label, text, disabled, onClick) {
@@ -2543,7 +2543,7 @@ function PeerDetailField(peerRenderKey, field, label, value) {
 }
 
 function BanControls(peer, actionButton, {
-  drafts = explorerState.peerBanForms, prefix = 'peer', label = 'Ban peer',
+  drafts = observatoryState.peerBanForms, prefix = 'peer', label = 'Ban peer',
   alwaysVisible = false
 } = {}) {
   const formKey = `${prefix}:${peer.key}:ban`;
@@ -2561,7 +2561,7 @@ function BanControls(peer, actionButton, {
     listen(input, 'change', (event) => {
       onChange(event.currentTarget.checked);
       draft.error = null;
-      renderBitcoinExplorer();
+      renderBitcoinObservatory();
     });
     return element('label', {
       key: `${formKey}:${name}`,
@@ -2630,8 +2630,8 @@ function PeerCard(peer) {
     ...(info.wtxidrelay ? ['WTXID relay'] : [])
   ];
   const peerRenderKey = `peer:${key}`;
-  const isDisconnecting = explorerState.pendingPeerDisconnects.has(key);
-  const isSettingsOpen = explorerState.peerSettingsOpen.has(key);
+  const isDisconnecting = observatoryState.pendingPeerDisconnects.has(key);
+  const isSettingsOpen = observatoryState.peerSettingsOpen.has(key);
   const disconnectLabel = 'Disconnect';
   const settingsButton = element('button', {
     key: `${peerRenderKey}:settings`,
@@ -2646,9 +2646,9 @@ function PeerCard(peer) {
     }
   });
   listen(settingsButton, 'click', () => {
-    if (explorerState.peerSettingsOpen.has(key)) explorerState.peerSettingsOpen.delete(key);
-    else explorerState.peerSettingsOpen.add(key);
-    renderBitcoinExplorer();
+    if (observatoryState.peerSettingsOpen.has(key)) observatoryState.peerSettingsOpen.delete(key);
+    else observatoryState.peerSettingsOpen.add(key);
+    renderBitcoinObservatory();
   });
   const disconnectButton = element('button', {
     key: `${peerRenderKey}:disconnect`,
@@ -2773,11 +2773,11 @@ function formatDuration(milliseconds) {
 }
 
 async function connectAddress(entry) {
-  if (explorerState.pendingPeerConnects.has(entry.key) ||
-      explorerState.peers?.has(entry.key)) return;
+  if (observatoryState.pendingPeerConnects.has(entry.key) ||
+      observatoryState.peers?.has(entry.key)) return;
 
-  explorerState.pendingPeerConnects.add(entry.key);
-  renderBitcoinExplorer();
+  observatoryState.pendingPeerConnects.add(entry.key);
+  renderBitcoinObservatory();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('connect-peer', earthAddressJson(entry.address))
@@ -2788,14 +2788,14 @@ async function connectAddress(entry) {
   } catch (error) {
     console.error(error);
   } finally {
-    explorerState.pendingPeerConnects.delete(entry.key);
-    renderBitcoinExplorer();
+    observatoryState.pendingPeerConnects.delete(entry.key);
+    renderBitcoinObservatory();
   }
 }
 
 async function removeAddress(entry) {
-  if (explorerState.pendingAddressRemovals.has(entry.key)) return;
-  const ban = explorerState.addressBanForms.get(entry.key);
+  if (observatoryState.pendingAddressRemovals.has(entry.key)) return;
+  const ban = observatoryState.addressBanForms.get(entry.key);
   const isBanning = ban?.enabled === true;
   let action = 'del-address';
   let payload = earthAddressJson(entry.address);
@@ -2806,15 +2806,15 @@ async function removeAddress(entry) {
       : new Date(ban.expiration).getTime() - Date.now();
     if (expiration !== null && (!Number.isSafeInteger(expiration) || expiration <= 0)) {
       ban.error = 'Invalid time.';
-      renderBitcoinExplorer();
+      renderBitcoinObservatory();
       return;
     }
     action = 'ban-peer';
     payload = { 'earth-address': payload, reason: ban.reason, expiration };
   }
 
-  explorerState.pendingAddressRemovals.add(entry.key);
-  renderBitcoinExplorer();
+  observatoryState.pendingAddressRemovals.add(entry.key);
+  renderBitcoinObservatory();
   try {
     const response = await sendActions([makeBitcoinClientAction(action, payload)]);
     if (!response.ok) {
@@ -2824,8 +2824,8 @@ async function removeAddress(entry) {
     console.error(error);
     if (isBanning) ban.error = 'Unable to ban address. Please try again.';
   } finally {
-    explorerState.pendingAddressRemovals.delete(entry.key);
-    renderBitcoinExplorer();
+    observatoryState.pendingAddressRemovals.delete(entry.key);
+    renderBitcoinObservatory();
   }
 }
 
@@ -2835,7 +2835,7 @@ function AddressCard(entry, peer = null) {
   const { key, address, info } = entry;
   const rowKey = `address:${key}`;
   const rank = info['address-rank'] ?? 'unknown';
-  const isSettingsOpen = explorerState.addressSettingsOpen.has(key);
+  const isSettingsOpen = observatoryState.addressSettingsOpen.has(key);
   const settingsButton = element('button', {
     key: `${rowKey}:settings`,
     className: 'peer-card__settings address-row__settings',
@@ -2846,11 +2846,11 @@ function AddressCard(entry, peer = null) {
     }
   });
   listen(settingsButton, 'click', () => {
-    if (explorerState.addressSettingsOpen.has(key)) explorerState.addressSettingsOpen.delete(key);
-    else explorerState.addressSettingsOpen.add(key);
-    renderBitcoinExplorer();
+    if (observatoryState.addressSettingsOpen.has(key)) observatoryState.addressSettingsOpen.delete(key);
+    else observatoryState.addressSettingsOpen.add(key);
+    renderBitcoinObservatory();
   });
-  const isConnecting = explorerState.pendingPeerConnects.has(key);
+  const isConnecting = observatoryState.pendingPeerConnects.has(key);
   const connectButton = element('button', {
     key: `${rowKey}:connect`, className: 'peer-card__disconnect address-row__connect',
     text: isConnecting ? 'Connecting…' : 'Connect',
@@ -2861,7 +2861,7 @@ function AddressCard(entry, peer = null) {
     }
   });
   listen(connectButton, 'click', () => connectAddress(entry));
-  const isRemoving = explorerState.pendingAddressRemovals.has(key);
+  const isRemoving = observatoryState.pendingAddressRemovals.has(key);
   const removeButton = element('button', {
     key: `${rowKey}:remove`, className: 'address-row__ban-button',
     text: isRemoving ? 'Removing…' : 'Remove',
@@ -2902,7 +2902,7 @@ function AddressCard(entry, peer = null) {
     isSettingsOpen && element('div', {
       key: `${rowKey}:settings-controls`, className: 'address-row__controls'
     }, [BanControls(entry, removeButton, {
-      drafts: explorerState.addressBanForms, prefix: 'address', label: 'Ban address'
+      drafts: observatoryState.addressBanForms, prefix: 'address', label: 'Ban address'
     })]),
     isSettingsOpen && !isConnected && connectButton,
     settingsButton
@@ -2910,9 +2910,9 @@ function AddressCard(entry, peer = null) {
 }
 
 async function unbanPeer(entry) {
-  if (explorerState.pendingPeerUnbans.has(entry.key)) return;
-  explorerState.pendingPeerUnbans.add(entry.key);
-  renderBitcoinExplorer();
+  if (observatoryState.pendingPeerUnbans.has(entry.key)) return;
+  observatoryState.pendingPeerUnbans.add(entry.key);
+  renderBitcoinObservatory();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('unban-peer', earthAddressJson(entry.address))
@@ -2922,16 +2922,16 @@ async function unbanPeer(entry) {
     }
   } catch (error) {
     console.error(error);
-    explorerState.pendingPeerUnbans.delete(entry.key);
-    renderBitcoinExplorer();
+    observatoryState.pendingPeerUnbans.delete(entry.key);
+    renderBitcoinObservatory();
   }
 }
 
 function BlacklistCard(entry) {
   const { key, address, info } = entry;
   const rowKey = `blacklist:${key}`;
-  const isSettingsOpen = explorerState.blacklistSettingsOpen.has(key);
-  const isUnbanning = explorerState.pendingPeerUnbans.has(key);
+  const isSettingsOpen = observatoryState.blacklistSettingsOpen.has(key);
+  const isUnbanning = observatoryState.pendingPeerUnbans.has(key);
   const unbanButton = element('button', {
     key: `${rowKey}:unban`, className: 'peer-card__disconnect blacklist-row__unban',
     text: isUnbanning ? 'Unbanning…' : 'Unban',
@@ -2951,9 +2951,9 @@ function BlacklistCard(entry) {
     }
   });
   listen(settingsButton, 'click', () => {
-    if (explorerState.blacklistSettingsOpen.has(key)) explorerState.blacklistSettingsOpen.delete(key);
-    else explorerState.blacklistSettingsOpen.add(key);
-    renderBitcoinExplorer();
+    if (observatoryState.blacklistSettingsOpen.has(key)) observatoryState.blacklistSettingsOpen.delete(key);
+    else observatoryState.blacklistSettingsOpen.add(key);
+    renderBitcoinObservatory();
   });
   const duration = info.expiration === null || info.expiration === undefined
     ? 'Permanent'
@@ -2985,9 +2985,9 @@ function BlacklistCard(entry) {
 }
 
 function selectPeerPanelTab(tab, focus = false) {
-  if (explorerState.selectedTab.type === tab) return;
-  explorerState.selectedTab = { type: tab };
-  renderBitcoinExplorer();
+  if (observatoryState.selectedTab.type === tab) return;
+  observatoryState.selectedTab = { type: tab };
+  renderBitcoinObservatory();
   if (focus) {
     requestAnimationFrame(() => {
       document.getElementById(`peers-panel-tab-${tab}`)?.focus();
@@ -2996,7 +2996,7 @@ function selectPeerPanelTab(tab, focus = false) {
 }
 
 function PeerPanelTab(tab, label) {
-  const isSelected = explorerState.selectedTab.type === tab;
+  const isSelected = observatoryState.selectedTab.type === tab;
   const button = element('button', {
     key: `peers-panel:tab:${tab}`,
     className: `peers-panel__tab${
@@ -3008,7 +3008,7 @@ function PeerPanelTab(tab, label) {
       type: 'button',
       role: 'tab',
       'aria-selected': isSelected ? 'true' : 'false',
-      'aria-controls': 'explorer-data-content',
+      'aria-controls': 'observatory-data-content',
       tabindex: isSelected || (getSelectedBlock() && tab === 'mempool') ? '0' : '-1'
     }
   });
@@ -3053,11 +3053,11 @@ function PeerPanelEmpty(tab, source, emptyText) {
 }
 
 function changePeerPanelPage(tab, page, pageCount) {
-  explorerState[peerPageStateKey(tab)] = Math.max(
+  observatoryState[peerPageStateKey(tab)] = Math.max(
     0,
     Math.min(page, pageCount - 1)
   );
-  renderBitcoinExplorer();
+  renderBitcoinObservatory();
 }
 
 function peerPageStateKey(tab) {
@@ -3066,8 +3066,8 @@ function peerPageStateKey(tab) {
 
 function PeerPanelPage(tab, entries, renderEntry) {
   const pageCount = Math.max(1, Math.ceil(entries.length / peerPanelBatchSize));
-  const page = Math.min(explorerState[peerPageStateKey(tab)], pageCount - 1);
-  explorerState[peerPageStateKey(tab)] = page;
+  const page = Math.min(observatoryState[peerPageStateKey(tab)], pageCount - 1);
+  observatoryState[peerPageStateKey(tab)] = page;
   const firstEntry = page * peerPanelBatchSize;
   const visibleEntries = entries.slice(
     firstEntry,
@@ -3154,42 +3154,42 @@ function parsePeerIp(value) {
 }
 
 async function submitPeerConnect() {
-  if (explorerState.peerConnectPending) return;
-  explorerState.peerConnectError = null;
+  if (observatoryState.peerConnectPending) return;
+  observatoryState.peerConnectError = null;
   let address;
   try {
-    address = parsePeerIp(explorerState.peerConnectAddress);
-    const port = explorerState.peerConnectPort.trim();
+    address = parsePeerIp(observatoryState.peerConnectAddress);
+    const port = observatoryState.peerConnectPort.trim();
     if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
       throw new Error('Enter a port between 1 and 65535.');
     }
     address.port = Number(port);
   } catch (error) {
-    explorerState.peerConnectError = error.message;
-    renderBitcoinExplorer();
+    observatoryState.peerConnectError = error.message;
+    renderBitcoinObservatory();
     return;
   }
   const key = peerKey(address);
-  if (explorerState.peers?.has(key) || explorerState.pendingPeerConnects.has(key)) {
-    explorerState.peerConnectError = 'Already connected or connecting to this address.';
-    renderBitcoinExplorer();
+  if (observatoryState.peers?.has(key) || observatoryState.pendingPeerConnects.has(key)) {
+    observatoryState.peerConnectError = 'Already connected or connecting to this address.';
+    renderBitcoinObservatory();
     return;
   }
 
-  explorerState.peerConnectPending = true;
-  explorerState.pendingPeerConnects.add(key);
-  renderBitcoinExplorer();
+  observatoryState.peerConnectPending = true;
+  observatoryState.pendingPeerConnects.add(key);
+  renderBitcoinObservatory();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('connect-peer', address)
     ]);
     if (!response.ok) throw new Error('Unable to connect to peer. Please try again.');
   } catch (error) {
-    explorerState.peerConnectError = error.message;
+    observatoryState.peerConnectError = error.message;
   } finally {
-    explorerState.peerConnectPending = false;
-    explorerState.pendingPeerConnects.delete(key);
-    renderBitcoinExplorer();
+    observatoryState.peerConnectPending = false;
+    observatoryState.pendingPeerConnects.delete(key);
+    renderBitcoinObservatory();
   }
 }
 
@@ -3199,7 +3199,7 @@ function PeerConnectForm() {
     className: 'peer-connect-form__address',
     attributes: {
       type: 'text', placeholder: 'Address', 'aria-label': 'Peer address',
-      value: explorerState.peerConnectAddress
+      value: observatoryState.peerConnectAddress
     }
   });
   const port = element('input', {
@@ -3207,24 +3207,24 @@ function PeerConnectForm() {
     className: 'peer-connect-form__port',
     attributes: {
       type: 'text', inputmode: 'numeric', placeholder: 'Port', 'aria-label': 'Peer port',
-      value: explorerState.peerConnectPort
+      value: observatoryState.peerConnectPort
     }
   });
-  listen(address, 'input', (event) => { explorerState.peerConnectAddress = event.currentTarget.value; });
-  listen(port, 'input', (event) => { explorerState.peerConnectPort = event.currentTarget.value; });
+  listen(address, 'input', (event) => { observatoryState.peerConnectAddress = event.currentTarget.value; });
+  listen(port, 'input', (event) => { observatoryState.peerConnectPort = event.currentTarget.value; });
   const form = element('form', {
     key: 'peer-connect', className: 'peer-connect-form',
     attributes: { 'aria-label': 'Connect to a peer' }
   }, [address, port, element('button', {
     key: 'peer-connect:button', className: 'peer-card__disconnect',
-    text: explorerState.peerConnectPending ? 'Connecting…' : 'Connect',
+    text: observatoryState.peerConnectPending ? 'Connecting…' : 'Connect',
     attributes: {
       type: 'submit',
-      ...(explorerState.peerConnectPending ? { disabled: '', 'aria-busy': 'true' } : {})
+      ...(observatoryState.peerConnectPending ? { disabled: '', 'aria-busy': 'true' } : {})
     }
-  }), explorerState.peerConnectError && element('span', {
+  }), observatoryState.peerConnectError && element('span', {
     key: 'peer-connect:error', className: 'peer-connect-form__error',
-    text: explorerState.peerConnectError, attributes: { role: 'alert' }
+    text: observatoryState.peerConnectError, attributes: { role: 'alert' }
   })]);
   listen(form, 'submit', (event) => {
     event.preventDefault();
@@ -3392,27 +3392,27 @@ function BlockDataPanel(block, blockData, transactionPage, bestBlock) {
 }
 
 function closeBlockTab(hash) {
-  const hashes = Array.from(explorerState.openBlocks.keys());
+  const hashes = Array.from(observatoryState.openBlocks.keys());
   const index = hashes.indexOf(hash);
   if (index < 0) return;
 
   const nextHash = index === 0 ? hashes[1] : hashes[index - 1];
-  const wasSelected = explorerState.selectedTab.type === 'block' &&
-    explorerState.selectedTab.hash === hash;
-  explorerState.openBlocks.delete(hash);
-  explorerState.blockTransactionPages.delete(hash);
+  const wasSelected = observatoryState.selectedTab.type === 'block' &&
+    observatoryState.selectedTab.hash === hash;
+  observatoryState.openBlocks.delete(hash);
+  observatoryState.blockTransactionPages.delete(hash);
   if (wasSelected) {
     if (nextHash) {
-      setSelectedBlock(explorerState.openBlocks.get(nextHash));
+      setSelectedBlock(observatoryState.openBlocks.get(nextHash));
     } else {
-      explorerState.selectedTab = { type: 'config' };
+      observatoryState.selectedTab = { type: 'config' };
     }
   }
-  renderBitcoinExplorer();
+  renderBitcoinObservatory();
   document.getElementById(
-    explorerState.selectedTab.type === 'block'
-      ? `block-tab-${explorerState.selectedTab.hash}`
-      : `peers-panel-tab-${explorerState.selectedTab.type}`
+    observatoryState.selectedTab.type === 'block'
+      ? `block-tab-${observatoryState.selectedTab.hash}`
+      : `peers-panel-tab-${observatoryState.selectedTab.type}`
   )?.focus();
 }
 
@@ -3428,7 +3428,7 @@ function BlockDataTab(block, state) {
       role: 'tab',
       title: block.hash,
       'aria-selected': selected ? 'true' : 'false',
-      'aria-controls': 'explorer-data-content'
+      'aria-controls': 'observatory-data-content'
     }
   });
   listen(button, 'click', () => {
@@ -3487,47 +3487,47 @@ function formatConfigField(name, value) {
 }
 
 async function saveConfig() {
-  if (!explorerState.configDraft || explorerState.configSaving) return;
+  if (!observatoryState.configDraft || observatoryState.configSaving) return;
   const values = {};
-  explorerState.configSaveError = null;
+  observatoryState.configSaveError = null;
   for (const name of configActionFields) {
     if (configBooleanFields.has(name)) {
-      values[name] = explorerState.configDraft[name];
+      values[name] = observatoryState.configDraft[name];
       continue;
     }
-    const input = explorerState.configDraft[name].trim();
+    const input = observatoryState.configDraft[name].trim();
     if (!input) {
-      values[name] = explorerState.config[name];
+      values[name] = observatoryState.config[name];
     } else {
       if (!/^[0-9]+$/.test(input) || !Number.isSafeInteger(Number(input))) {
-        explorerState.configSaveError = 'Numeric settings must be non-negative whole numbers within the supported range.';
-        renderBitcoinExplorer();
+        observatoryState.configSaveError = 'Numeric settings must be non-negative whole numbers within the supported range.';
+        renderBitcoinObservatory();
         return;
       }
       values[name] = Number(input);
     }
   }
   const changes = configActionFields
-    .filter((name) => values[name] !== configFieldValue(name, explorerState))
+    .filter((name) => values[name] !== configFieldValue(name, observatoryState))
     .map((name) => ({ [name]: values[name] }));
   if (changes.length === 0) {
-    explorerState.configDraft = null;
-    renderBitcoinExplorer();
+    observatoryState.configDraft = null;
+    renderBitcoinObservatory();
     return;
   }
-  explorerState.configSaving = true;
-  renderBitcoinExplorer();
+  observatoryState.configSaving = true;
+  renderBitcoinObservatory();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('configure', changes)
     ]);
     if (!response.ok) throw new Error('Unable to save configuration. Please try again.');
-    explorerState.configDraft = null;
+    observatoryState.configDraft = null;
   } catch (error) {
-    explorerState.configSaveError = error.message;
+    observatoryState.configSaveError = error.message;
   } finally {
-    explorerState.configSaving = false;
-    renderBitcoinExplorer();
+    observatoryState.configSaving = false;
+    renderBitcoinObservatory();
   }
 }
 
@@ -3543,17 +3543,17 @@ function ConfigPanel(state) {
   };
   const controls = editing ? [
     button('Cancel', () => {
-      explorerState.configDraft = null;
-      explorerState.configSaveError = null;
-      renderBitcoinExplorer();
+      observatoryState.configDraft = null;
+      observatoryState.configSaveError = null;
+      renderBitcoinObservatory();
     }),
     button(state.configSaving ? 'Saving…' : 'Save', null, 'submit')
   ] : [button('Edit', () => {
-    explorerState.configDraft = Object.fromEntries(configActionFields.map((name) => [
+    observatoryState.configDraft = Object.fromEntries(configActionFields.map((name) => [
       name, configBooleanFields.has(name) ? configFieldValue(name, state) === true : String(configFieldValue(name, state))
     ]));
-    explorerState.configSaveError = null;
-    renderBitcoinExplorer();
+    observatoryState.configSaveError = null;
+    renderBitcoinObservatory();
   })];
   const form = element('form', { key: 'config-panel:form' }, [
     state.config && element('div', {
@@ -3593,11 +3593,11 @@ function ConfigPanel(state) {
               }
             });
             if (input && boolean) listen(input, 'click', () => {
-              explorerState.configDraft[name] = !explorerState.configDraft[name];
-              renderBitcoinExplorer();
+              observatoryState.configDraft[name] = !observatoryState.configDraft[name];
+              renderBitcoinObservatory();
             });
             else if (input) listen(input, 'input', (event) => {
-              explorerState.configDraft[name] = event.currentTarget.value;
+              observatoryState.configDraft[name] = event.currentTarget.value;
             });
             return element('div', {
               key: `config:${name}`, className: 'config-panel__field'
@@ -3622,15 +3622,15 @@ function ConfigPanel(state) {
 }
 
 function selectComet(patp, { center = false } = {}) {
-  const zoomIn = explorerState.cometGraphZoom === 'overview';
+  const zoomIn = observatoryState.cometGraphZoom === 'overview';
   const transitionFrame = zoomIn || center ? captureCometZoomFrame() : null;
-  explorerState.selectedCometPatp = patp;
+  observatoryState.selectedCometPatp = patp;
   if (zoomIn) {
     stopCometPan();
-    explorerState.cometGraphZoom = 'full';
+    observatoryState.cometGraphZoom = 'full';
   }
   scryCometPeer(patp);
-  renderUrbitExplorer();
+  renderUrbitObservatory();
   if (zoomIn || center) {
     const viewport = document.querySelector('.comet-network');
     const selected = viewport?.querySelector('.comet-network__node--selected');
@@ -3682,14 +3682,14 @@ function formatCometName(patp, state, truncated = false) {
 }
 
 function toggleCometNameFormat() {
-  explorerState.cometNameFormat = explorerState.cometNameFormat === 'nym' ? 'patp' : 'nym';
-  explorerState.cometNameTogglePulse++;
+  observatoryState.cometNameFormat = observatoryState.cometNameFormat === 'nym' ? 'patp' : 'nym';
+  observatoryState.cometNameTogglePulse++;
   if (cometNameFeedbackTimer !== null) clearTimeout(cometNameFeedbackTimer);
-  renderUrbitExplorer();
+  renderUrbitObservatory();
   cometNameFeedbackTimer = setTimeout(() => {
     cometNameFeedbackTimer = null;
-    explorerState.cometNameTogglePulse = 0;
-    renderUrbitExplorer();
+    observatoryState.cometNameTogglePulse = 0;
+    renderUrbitObservatory();
   }, 360);
 }
 
@@ -3716,13 +3716,13 @@ function stopCometPan() {
 function startCometPan(dx, dy, owner, pointerId = null) {
   stopCometPan();
   const viewport = document.querySelector('.comet-network');
-  if (!viewport || explorerState.networkPage !== 'urbit') return;
+  if (!viewport || observatoryState.networkPage !== 'urbit') return;
   const pan = { dx, dy, owner, pointerId, frame: null, last: performance.now() };
   cometPan = pan;
   const step = (now) => {
     if (cometPan !== pan) return;
     const graph = document.querySelector('.comet-network');
-    if (!graph || document.hidden || explorerState.networkPage !== 'urbit') {
+    if (!graph || document.hidden || observatoryState.networkPage !== 'urbit') {
       stopCometPan();
       return;
     }
@@ -3804,7 +3804,7 @@ function captureCometZoomFrame() {
     });
   }
   return {
-    nodes, scale: explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1,
+    nodes, scale: observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1,
     matrix, left: viewport.scrollLeft, top: viewport.scrollTop, bounds: viewport.getBoundingClientRect()
   };
 }
@@ -3817,7 +3817,7 @@ function animateCometZoom(before) {
   if (!before || !svg || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const options = { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
   const animations = [];
-  const scale = explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
+  const scale = observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
   const ratio = before.scale / scale;
   const bounds = viewport.getBoundingClientRect();
   // Invert the new layout and scroll position back to the previous view.
@@ -3856,16 +3856,16 @@ function toggleCometGraphZoom() {
   stopCometPan();
   const zoomFrame = captureCometZoomFrame();
   const viewport = document.querySelector('.comet-network');
-  const oldScale = explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
+  const oldScale = observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
   const center = viewport ? {
     x: cometGraphOuterMargin + (viewport.scrollLeft + viewport.clientWidth / 2 - cometGraphOuterMargin) / oldScale,
     y: cometGraphOuterMargin + (viewport.scrollTop + viewport.clientHeight / 2 - cometGraphOuterMargin) / oldScale
   } : null;
-  explorerState.cometGraphZoom = explorerState.cometGraphZoom === 'full' ? 'overview' : 'full';
-  renderUrbitExplorer();
+  observatoryState.cometGraphZoom = observatoryState.cometGraphZoom === 'full' ? 'overview' : 'full';
+  renderUrbitObservatory();
   const updated = document.querySelector('.comet-network');
   if (center && updated) {
-    const scale = explorerState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
+    const scale = observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
     updated.scrollLeft = cometGraphOuterMargin + (center.x - cometGraphOuterMargin) * scale - updated.clientWidth / 2;
     updated.scrollTop = cometGraphOuterMargin + (center.y - cometGraphOuterMargin) * scale - updated.clientHeight / 2;
   }
@@ -4217,7 +4217,7 @@ function CometPeerDetails(patp, state) {
         className: 'comet-peer__retry', text: 'Retry', attributes: { type: 'button' }
       }), 'click', () => {
         scryCometPeer(patp);
-        renderUrbitExplorer();
+        renderUrbitObservatory();
       })
     ]);
   }
@@ -4260,22 +4260,22 @@ function CometPeerDetails(patp, state) {
 }
 
 function selectNetworkPage(page) {
-  if (!['urbit', 'bitcoin'].includes(page) || page === explorerState.networkPage) return;
+  if (!['urbit', 'bitcoin'].includes(page) || page === observatoryState.networkPage) return;
   stopCometPan();
-  if (explorerState.networkPage === 'urbit') {
+  if (observatoryState.networkPage === 'urbit') {
     const graph = document.querySelector('.comet-network');
-    if (graph) explorerState.cometGraphScroll = { left: graph.scrollLeft, top: graph.scrollTop };
+    if (graph) observatoryState.cometGraphScroll = { left: graph.scrollLeft, top: graph.scrollTop };
   } else {
-    explorerState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
-    explorerState.bitcoinHeaderAtStart = headerRowIsAtStart();
+    observatoryState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
+    observatoryState.bitcoinHeaderAtStart = headerRowIsAtStart();
   }
   if (networkPanelFrame !== null) {
     cancelAnimationFrame(networkPanelFrame);
     networkPanelFrame = null;
   }
   dirtyNetworkTabs.clear();
-  explorerState.networkPage = page;
-  renderExplorer(page === 'bitcoin' ? explorerState.bitcoinHeaderScrollAnchor : null);
+  observatoryState.networkPage = page;
+  renderObservatory(page === 'bitcoin' ? observatoryState.bitcoinHeaderScrollAnchor : null);
 }
 
 function NetworkPageTab(page, label, state) {
@@ -4450,46 +4450,46 @@ function CometSearchName(name, query) {
 }
 
 function renderCometSearch() {
-  if (explorerState.networkPage !== 'urbit') return;
+  if (observatoryState.networkPage !== 'urbit') return;
   const form = document.querySelector('[data-render-key="comet-search"]');
-  if (form) reconcileNode(form, CometSearch(explorerState));
-  else renderUrbitExplorer();
+  if (form) reconcileNode(form, CometSearch(observatoryState));
+  else renderUrbitObservatory();
 }
 
 addEventListener('keydown', (event) => {
-  if (explorerState.networkPage !== 'urbit' || event.key !== '/' ||
+  if (observatoryState.networkPage !== 'urbit' || event.key !== '/' ||
       event.defaultPrevented || event.isComposing || event.repeat ||
       event.ctrlKey || event.metaKey || event.altKey ||
       event.target?.isContentEditable || event.target?.closest?.('input, textarea, select')) return;
   event.preventDefault();
-  if (!explorerState.cometSearchOpen) toggleCometSearch();
+  if (!observatoryState.cometSearchOpen) toggleCometSearch();
   else document.querySelector('.comet-search__input')?.focus({ preventScroll: true });
 });
 
 function toggleCometSearch() {
-  explorerState.cometSearchOpen = !explorerState.cometSearchOpen;
-  explorerState.cometSearchError = null;
+  observatoryState.cometSearchOpen = !observatoryState.cometSearchOpen;
+  observatoryState.cometSearchError = null;
   renderCometSearch();
-  document.querySelector(explorerState.cometSearchOpen ? '.comet-search__input' : '.comet-search__toggle')
+  document.querySelector(observatoryState.cometSearchOpen ? '.comet-search__input' : '.comet-search__toggle')
     ?.focus({ preventScroll: true });
 }
 
 function chooseCometSearchResult(patp) {
-  explorerState.cometSearchOpen = false;
-  explorerState.cometSearchQuery = '';
-  explorerState.cometSearchError = null;
-  explorerState.cometSearchActiveIndex = 0;
+  observatoryState.cometSearchOpen = false;
+  observatoryState.cometSearchQuery = '';
+  observatoryState.cometSearchError = null;
+  observatoryState.cometSearchActiveIndex = 0;
   selectComet(patp, { center: true });
   document.querySelector('.comet-search__toggle')?.focus({ preventScroll: true });
 }
 
 function submitCometSearch(event) {
   event.preventDefault();
-  const matches = cometSearchMatches(explorerState.cometSearchQuery, explorerState).slice(0, 8);
-  const match = matches[Math.min(explorerState.cometSearchActiveIndex, matches.length - 1)];
+  const matches = cometSearchMatches(observatoryState.cometSearchQuery, observatoryState).slice(0, 8);
+  const match = matches[Math.min(observatoryState.cometSearchActiveIndex, matches.length - 1)];
   if (match) chooseCometSearchResult(match.patp);
   else {
-    explorerState.cometSearchError = 'No matching peer found.';
+    observatoryState.cometSearchError = 'No matching peer found.';
     renderCometSearch();
   }
 }
@@ -4512,9 +4512,9 @@ function CometSearch(state) {
     }
   });
   listen(input, 'input', (event) => {
-    explorerState.cometSearchQuery = event.currentTarget.value;
-    explorerState.cometSearchActiveIndex = 0;
-    explorerState.cometSearchError = null;
+    observatoryState.cometSearchQuery = event.currentTarget.value;
+    observatoryState.cometSearchActiveIndex = 0;
+    observatoryState.cometSearchError = null;
     renderCometSearch();
   });
   listen(input, 'keydown', (event) => {
@@ -4524,9 +4524,9 @@ function CometSearch(state) {
       toggleCometSearch();
     } else if (matches.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault();
-      explorerState.cometSearchActiveIndex = (active + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+      observatoryState.cometSearchActiveIndex = (active + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
       renderCometSearch();
-      document.getElementById(`comet-search-option-${explorerState.cometSearchActiveIndex}`)
+      document.getElementById(`comet-search-option-${observatoryState.cometSearchActiveIndex}`)
         ?.scrollIntoView({ block: 'nearest' });
     }
   });
@@ -4716,16 +4716,16 @@ function layoutMempoolSpectrogram(state, now = Date.now() / 1000) {
 function updateMempoolViewport(viewport) {
   if (!viewport.clientWidth) return;
   const now = Date.now() / 1000;
-  const before = mempoolSpectrogramRange(explorerState, now);
-  explorerState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
-  const after = mempoolSpectrogramRange(explorerState, now);
+  const before = mempoolSpectrogramRange(observatoryState, now);
+  observatoryState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
+  const after = mempoolSpectrogramRange(observatoryState, now);
   if (before.start !== after.start || before.end !== after.end) scheduleNetworkPanelRender(['mempool']);
 }
 
 function navigateMempoolWindow(direction, viewport) {
-  const index = explorerState.mempoolByTime;
+  const index = observatoryState.mempoolByTime;
   if (!index.length) return;
-  const { anchor } = mempoolSpectrogramRange(explorerState);
+  const { anchor } = mempoolSpectrogramRange(observatoryState);
   const latest = mempoolLiveTime();
   const pixelsPerSecond = mempoolPixelsPerMinute / 60;
   const room = direction === 'older' ? viewport.scrollLeft
@@ -4744,9 +4744,9 @@ function navigateMempoolWindow(direction, viewport) {
     if (anchor >= latest) return;
     next = Math.min(anchor + shift, latest);
   }
-  explorerState.mempoolWindowEnd = next === latest ? null : next;
+  observatoryState.mempoolWindowEnd = next === latest ? null : next;
   mempoolPendingScrollLeft = viewport.scrollLeft + (next - anchor) * pixelsPerSecond;
-  explorerState.mempoolViewport = { left: mempoolPendingScrollLeft, width: viewport.clientWidth };
+  observatoryState.mempoolViewport = { left: mempoolPendingScrollLeft, width: viewport.clientWidth };
   scheduleNetworkPanelRender(['mempool']);
 }
 
@@ -4757,7 +4757,7 @@ function handleMempoolPanelScroll(event) {
   const delta = current.scrollLeft - previous.left;
   mempoolScrollPositions.set(current, { left: current.scrollLeft, direction: Math.sign(delta) || previous.direction });
   if (mempoolScrollFrame !== null || suppressMempoolScroll ||
-      explorerState.networkPage !== 'bitcoin' || explorerState.selectedTab.type !== 'mempool') return;
+      observatoryState.networkPage !== 'bitcoin' || observatoryState.selectedTab.type !== 'mempool') return;
   mempoolScrollFrame = requestAnimationFrame(() => {
     mempoolScrollFrame = null;
     const viewport = document.querySelector('.mempool-panel__viewport');
@@ -4781,7 +4781,7 @@ function captureMempoolScrollPosition() {
   if (mempoolPendingScrollLeft !== null) return;
   const viewport = document.querySelector('.mempool-panel__viewport');
   if (viewport?.clientWidth) {
-    explorerState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
+    observatoryState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
   }
 }
 
@@ -4790,14 +4790,14 @@ function positionMempoolSpectrogram() {
   if (!viewport) return;
   if (mempoolPendingScrollLeft !== null || !positionedMempoolViewports.has(viewport)) {
     suppressMempoolScroll = true;
-    viewport.scrollLeft = mempoolPendingScrollLeft ?? explorerState.mempoolViewport.left;
+    viewport.scrollLeft = mempoolPendingScrollLeft ?? observatoryState.mempoolViewport.left;
     mempoolScrollPositions.set(viewport, { left: viewport.scrollLeft, direction: 0 });
     mempoolPendingScrollLeft = null;
     positionedMempoolViewports.add(viewport);
     requestAnimationFrame(() => { suppressMempoolScroll = false; });
   }
   updateMempoolViewport(viewport);
-  if (explorerState.mempoolWindowEnd === null) startMempoolClock();
+  if (observatoryState.mempoolWindowEnd === null) startMempoolClock();
   else stopMempoolClock();
 }
 
@@ -4828,8 +4828,8 @@ function startMempoolClock() {
   if (mempoolClockFrame !== null || document.hidden) return;
   const tick = () => {
     mempoolClockFrame = null;
-    if (document.hidden || explorerState.networkPage !== 'bitcoin' ||
-        explorerState.selectedTab.type !== 'mempool' || explorerState.mempoolWindowEnd !== null) return;
+    if (document.hidden || observatoryState.networkPage !== 'bitcoin' ||
+        observatoryState.selectedTab.type !== 'mempool' || observatoryState.mempoolWindowEnd !== null) return;
     const plot = document.querySelector('.mempool-panel__plot');
     if (!plot) return;
     const anchor = Number(plot.getAttribute('data-time-anchor'));
@@ -5014,13 +5014,13 @@ function BitcoinNetworkPage(state) {
   }, [
     BlockHeaderPanel(visibleHeaders(state), selectedBlock),
     element('section', {
-      key: 'explorer-lower-region',
-      className: 'panel explorer-data-panel',
-      attributes: { 'aria-label': 'Explorer data' }
+      key: 'observatory-lower-region',
+      className: 'panel observatory-data-panel',
+      attributes: { 'aria-label': 'Observatory data' }
     }, [
       element('header', {
-        key: 'explorer-data-tabs',
-        className: 'explorer-data-panel__tabs'
+        key: 'observatory-data-tabs',
+        className: 'observatory-data-panel__tabs'
       }, [
         element('div', {
           key: 'network-tabs',
@@ -5035,13 +5035,13 @@ function BitcoinNetworkPage(state) {
         ]),
         element('div', {
           key: 'block-tabs',
-          className: 'peers-panel__tabs explorer-data-panel__block-tabs',
+          className: 'peers-panel__tabs observatory-data-panel__block-tabs',
           attributes: { role: 'tablist', 'aria-label': 'Open blocks' }
         }, Array.from(state.openBlocks.values(), (block) => BlockDataTab(block, state)))
       ]),
       element('div', {
-        key: 'explorer-data-content',
-        attributes: { id: 'explorer-data-content' }
+        key: 'observatory-data-content',
+        attributes: { id: 'observatory-data-content' }
       }, [selectedBlock
         ? BlockDataPanel(
             selectedBlock, blockData,
@@ -5064,8 +5064,8 @@ function UrbitNetworkPage(state) {
   }, [CometGraphPanel(state), CometDetailsPanel(state)]);
 }
 
-function ExplorerApp(state) {
-  return element('main', { key: 'explorer', className: 'explorer' }, [
+function ObservatoryApp(state) {
+  return element('main', { key: 'observatory', className: 'observatory' }, [
     CometIdentityPanel(state),
     state.networkPage === 'bitcoin' ? BitcoinNetworkPage(state) : UrbitNetworkPage(state)
   ]);

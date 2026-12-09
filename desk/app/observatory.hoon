@@ -209,10 +209,10 @@
       ;meta(charset "utf-8");
       ;meta(name "viewport", content "width=device-width, initial-scale=1");
       ;title: {title}
-      ;link(href "explorer.css", rel "stylesheet");
+      ;link(href "observatory.css", rel "stylesheet");
     ==
     ;body
-      ;script(src "explorer.js");
+      ;script(src "observatory.js");
     ==
   ==
 ::
@@ -220,7 +220,7 @@
 ::
 ++  set-css-cache
   ^-  card
-  =;  css  [%pass /set-response/css %arvo %e %set-response '/explorer.css' ~ css]
+  =;  css  [%pass /set-response/css %arvo %e %set-response '/observatory.css' ~ css]
   ^-  cache-entry:eyre
   :-  &
   :-  %payload
@@ -229,12 +229,12 @@
   %-  as-octs:mimes:html
   .^  @t
       %cx
-      (weld bek /fil/explorer/css)
+      (weld bek /fil/observatory/css)
   ==
 ::
 ++  set-js-cache
   ^-  card
-  =;  js   [%pass /set-response/js %arvo %e %set-response '/explorer.js' ~ js]
+  =;  js   [%pass /set-response/js %arvo %e %set-response '/observatory.js' ~ js]
   ^-  cache-entry:eyre
   :-  &
   :-  %payload
@@ -243,12 +243,12 @@
   %-  as-octs:mimes:html
   .^  @t
       %cx
-      (weld bek /fil/explorer/js)
+      (weld bek /fil/observatory/js)
   ==
 ::
 ++  watch-ui-files
   ^-  card
-  [%pass /file-update %arvo %c %warp our.bowl q.byk.bowl [~ %next %z da+now.bowl /fil/explorer]]
+  [%pass /file-update %arvo %c %warp our.bowl q.byk.bowl [~ %next %z da+now.bowl /fil/observatory]]
 ::
 ++  make-direct-http-cards
   |=  [rid=@ta hed=response-header.simple-payload:http dat=(unit octs)]
