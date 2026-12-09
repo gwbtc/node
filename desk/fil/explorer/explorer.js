@@ -89,7 +89,8 @@ const searchHeaderPlaceholders = Array.from(
 );
 
 addEventListener('DOMContentLoaded', async () => {
-  our = document.documentElement.getAttribute('our');
+  our = document.documentElement.getAttribute('our')
+    || (await (await fetch('/~/name')).text()).trim().replace(/^~/, '');
   renderExplorer();
   const hasValidNetwork = await scryNetwork();
   if (hasValidNetwork) connectToShip();
