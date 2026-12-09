@@ -785,9 +785,9 @@ p.mn-empty.mn-ships {
 }
 
 /* a long value shrinks and is cut with … before its buttons do */
-/* MCP access: label, the url + cookie line with its warning, buttons */
+/* MCP access: the url + cookie line with its warning, buttons */
 .mn-access {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .mn-access__value {
@@ -1028,6 +1028,7 @@ p.mn-empty.mn-ships {
 /* 10 rows tall */
 .mn-items.mn-scroll {
   max-height: calc(10 * (1.125rem + 18px) + 9px);
+  overscroll-behavior: auto;
 }
 
 /* no pinned headings inside lists */
@@ -1040,10 +1041,10 @@ p.mn-empty.mn-ships {
   border-top: 1px solid var(--ui-border);
 }
 
-.mn-item > summary {
+.mn-item > :is(summary, .mn-item__row) {
   display: grid;
   grid-template-columns: 14px fit-content(50%) minmax(0, 1fr) auto;
-  align-items: baseline;
+  align-items: center;
   gap: 14px;
   padding: 9px 22px;
   font: 0.75rem/1.5 var(--ui-mono);
@@ -1051,6 +1052,10 @@ p.mn-empty.mn-ships {
 
 .mn-item > summary::before {
   color: var(--ui-muted);
+}
+
+.mn-item__row::before {
+  content: "";
 }
 
 .mn-item > summary:is(:hover, :focus-visible) {
@@ -1077,7 +1082,6 @@ p.mn-empty.mn-ships {
 
 .mn-item__action {
   grid-column: 4;
-  align-self: center;
 }
 
 .mn-item__body {
@@ -1204,7 +1208,7 @@ p.mn-empty.mn-ships {
   .mn-field,
   .mn-card__status,
   .mn-table :is(th, td),
-  .mn-item > summary,
+  .mn-item > :is(summary, .mn-item__row),
   .mn-item__body {
     padding-left: 12px;
     padding-right: 12px;
@@ -1240,7 +1244,7 @@ p.mn-empty.mn-ships {
     min-height: 2.25rem;
   }
 
-  .mn-item > summary {
+  .mn-item > :is(summary, .mn-item__row) {
     grid-template-columns: 14px minmax(0, 1fr);
   }
 

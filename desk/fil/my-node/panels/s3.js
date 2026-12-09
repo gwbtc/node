@@ -59,8 +59,9 @@ async function check(res) {
 }
 
 // Scry /x/buckets (mark %s3-buckets, converted to json by Gall) -> sorted names
+// null when there are none
 async function listBuckets() {
-  return scry('s3-server', '/buckets');
+  return (await scry('s3-server', '/buckets')) || [];
 }
 
 // GET /jars/<bucket>?prefix= -> { isTruncated, objects: [{ key, size, lastModified }] }

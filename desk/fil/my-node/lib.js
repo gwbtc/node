@@ -9,6 +9,50 @@ export async function scry(app, path) {
   return res.json();
 }
 
+// Poke an agent through Eyre's channel, one short-lived channel per poke:
+//   PUT  /~/channel/<id>  [{action: 'poke', ship, app, mark, json}]
+//   GET  /~/channel/<id>  event stream: {id, response: 'poke', ok | err}
+//   PUT  /~/channel/<id>  [{action: 'delete'}]
+let shipName = null;
+export async function poke(app, mark, json) {
+  shipName ??= (await (await fetch('/~/name')).text()).trim().replace(/^~/, '');
+  const url = `/~/channel/my-node-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const put = (actions) => fetch(url, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(actions)
+  });
+
+  let res;
+  try {
+    res = await put([{ id: 1, action: 'poke', ship: shipName, app, mark, json }]);
+  } catch {
+    throw new Error('your ship did not answer');
+  }
+  if (res.status === 401 || res.status === 403) throw new Error('you are signed out');
+  if (!res.ok) throw new Error(`your ship answered ${res.status}`);
+
+  try {
+    await new Promise((resolve, reject) => {
+      const events = new EventSource(url, { withCredentials: true });
+      events.onmessage = (e) => {
+        const ev = JSON.parse(e.data);
+        if (ev.id !== 1 || ev.response !== 'poke') return;
+        events.close();
+        if ('err' in ev) reject(new Error(ev.err.trim().split('\n').join(' ') || `%${app} refused that`));
+        else resolve();
+      };
+      events.onerror = () => {
+        events.close();
+        reject(new Error('your ship did not answer'));
+      };
+    });
+  } finally {
+    put([{ id: 2, action: 'delete' }]).catch(() => {});
+  }
+}
+
 // --- DOM helpers ---
 
 // el('button', { onclick }, ['Save']): on* are listeners, else property or

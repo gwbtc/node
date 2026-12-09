@@ -4,54 +4,19 @@
 //          /~/scry/mcp-server/mcp/prompts.json    {prompts:[{name, title, description, arguments}]}
 //          /~/scry/mcp-server/mcp/resources.json  {resources:[{uri, name, title?, description?, mimeType?, size?}]}
 //          /~/scry/mcp-server/mcp/templates.json  {resourceTemplates:[{uriTemplate, name, …}]}
+//          /~/scry/mcp-server/known/<kind>.json   [{desk, label, installed, location}]
 //   connect POST /spider/<desk>/json/start-session/json (this desk's thread,
 //                     ted/start-session.hoon): a new login session for a
 //                     client; <desk> from /~/scry/utilities-fileserver/desk
 //
 // The scries go through the agent's mcp-* marks (mar/mcp/*.hoon), which
-// leave out each tool's Hoon code. /mcp is the same endpoint MCP clients
-// use; it takes the ship's login cookie, and refuses browser pages that are
-// not on localhost or the ship's eauth URL.
+// leave out each tool's Hoon code.
 
-import { scry, el, createPanel, confirmDialog, copyText } from '../lib.js';
+import { scry, poke, el, createPanel, confirmDialog, copyText } from '../lib.js';
 
-// --- mcp-server's API ---
+// --- This desk's threads ---
 
-const MCP_URL = '/mcp';
-let rpcId = 0;
-
-// Run one MCP tool through /mcp. Resolves with the tool's structured result
-// (or its text), throws with a readable message. No MCP-Protocol-Version
-// header: the server then takes the request as a plain 2025-11-25 call, and
-// with Accept: application/json it answers in one JSON body, not a stream.
-async function callTool(name, args) {
-  let res;
-  try {
-    res = await fetch(MCP_URL, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } })
-    });
-  } catch {
-    throw new Error('your ship did not answer');
-  }
-  if (res.status === 403) throw new Error('the MCP server only takes requests from localhost or the ship’s eauth address');
-  if (res.status === 401) throw new Error('you are signed out');
-  let body;
-  try {
-    body = await res.json();
-  } catch {
-    throw new Error(`your ship answered ${res.status}`);
-  }
-  if (body.error) throw new Error(body.error.message || 'the MCP server refused that');
-  const result = body.result || {};
-  const text = (result.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-  if (result.isError) throw new Error(text || 'the tool failed');
-  return result.structuredContent ?? text;
-}
-
-// Run one of this desk's threads (ted/<name>.hoon) with a JSON body;
+// Run desk's threads (ted/<name>.hoon) with a JSON body;
 // resolves with its JSON answer, throws with its {error} or the status.
 let deskName = null;
 async function thread(name, body = {}) {
@@ -75,8 +40,7 @@ async function thread(name, body = {}) {
 }
 
 // A separate login session for an MCP client, from the start-session
-// thread: {cookie, sid, ship, local}. The thread logs in with the +code
-// from the ship itself, so the browser's session is untouched.
+// thread: {cookie, sid, ship}.
 const startSession = () => thread('start-session');
 
 function loadError(err) {
@@ -93,7 +57,6 @@ const KINDS = {
     heading: 'Tools',
     path: '/mcp/tools',
     field: 'tools',
-    deleteKind: 'tool',
     noun: ['tool', 'tools'],
     help: [
       'Actions an MCP client can run on this ship. Each tool runs as a thread with the arguments the client sends.',
@@ -104,7 +67,6 @@ const KINDS = {
     heading: 'Prompts',
     path: '/mcp/prompts',
     field: 'prompts',
-    deleteKind: 'prompt',
     noun: ['prompt', 'prompts'],
     help: 'Ready-made instructions a client can offer you, often as a slash command.'
   },
@@ -112,7 +74,6 @@ const KINDS = {
     heading: 'Resources',
     path: '/mcp/resources',
     field: 'resources',
-    deleteKind: 'resource',
     noun: ['resource', 'resources'],
     help: 'Documents a client can read by address (URI), such as the Urbit docs.'
   },
@@ -120,24 +81,24 @@ const KINDS = {
     heading: 'Resource templates',
     path: '/mcp/templates',
     field: 'resourceTemplates',
-    deleteKind: 'template',
     noun: ['template', 'templates'],
     help: 'Resource addresses with blanks, such as a clay scry path, that a client fills in to read something on this ship.'
   }
 };
 
-// One line per feature: its name and a one-line description; it opens to
-// show the rest.
-// `action` (an Uninstall button) sits at the end of the row.
+// One line per feature: its name and a description
 function item(name, summary, details, action) {
-  return el('details', { className: 'mn-item' }, [
-    el('summary', {}, [
-      el('span', { className: 'mn-item__name', title: name }, [name]),
-      el('span', { className: 'mn-item__desc' }, [summary || '']),
-      action
-    ]),
-    el('div', { className: 'mn-item__body' }, details)
-  ]);
+  const line = [
+    el('span', { className: 'mn-item__name', title: name }, [name]),
+    el('span', { className: 'mn-item__desc' }, [summary || '']),
+    action
+  ];
+  return details
+    ? el('details', { className: 'mn-item' }, [
+      el('summary', {}, line),
+      el('div', { className: 'mn-item__body' }, details)
+    ])
+    : el('div', { className: 'mn-item' }, [el('div', { className: 'mn-item__row' }, line)]);
 }
 
 // A small table inside an opened item; rows of cells: a name (cut off with
@@ -192,37 +153,25 @@ const BUILD = {
   ], action)
 };
 
-// what each kind's uninstall goes by: a resource's URI, otherwise its name
+// what a feature goes by, its label in .known: a resource's URI,
+// otherwise its name
 const keyOf = (kind, x) => (kind === 'resources' ? x.uri : x.name);
 
-// mcp-server's own tools for adding and removing features. They get no
-// Uninstall button, so the ship can't lose the means to manage itself;
-// every other tool, prompt, resource and template can be uninstalled.
-const REQUIRED_TOOLS = new Set([
-  'mcp/add-mcp-tool',
-  'mcp/add-mcp-prompt',
-  'mcp/add-mcp-resource',
-  'mcp/add-mcp-template',
-  'mcp/import-mcp-tools',
-  'mcp/import-mcp-prompts',
-  'mcp/import-mcp-resources',
-  'mcp/import-mcp-templates',
-  'mcp/delete-mcp-feature'
-]);
-const isRequired = (kind, x) => kind === 'tools' && REQUIRED_TOOLS.has(x.name);
-
-// what the filter box matches against
+// what the filter box matches against, installed and not
 const SEARCH = {
   tools: (t) => [t.name, t.description],
   prompts: (p) => [p.name, p.title, p.description],
   resources: (r) => [r.name, r.title, r.description, r.uri],
   templates: (t) => [t.name, t.title, t.description, t.uriTemplate]
 };
+const searchKnown = (k) => [k.label, k.desk, k.location?.dude];
 
 // --- Panel ---
 
 function render(root) {
   const data = { tools: null, prompts: null, resources: null, templates: null };
+  const known = { tools: null, prompts: null, resources: null, templates: null };
+  const knownError = {};
   const { sections, section, update, field, run, pageStatus, mount } = createPanel(root, 'mcp');
 
   // One filter box per list, in its card header so typing never gets
@@ -241,62 +190,102 @@ function render(root) {
     return input;
   }
 
-  // Uninstall, for anything but mcp-server's own tools (REQUIRED_TOOLS).
-  // A click on it must not open or close the row it sits in.
-  // TODO: uninstall mcpp-tool
-  // Hidden for now: requires %mcp-server changes
-  const SHOW_UNINSTALL = false;
-  function deleteButton(kind, x) {
-    if (!SHOW_UNINSTALL || isRequired(kind, x)) return null;
-    const key = keyOf(kind, x);
-    const what = KINDS[kind].deleteKind;
+  // A button at the end of a row; a click on it must not open or close
+  // the row.
+  function rowButton(label, className, onclick) {
     return el('button', {
       type: 'button',
-      className: 'mn-button--danger mn-item__action',
-      onclick: async (e) => {
+      className: `${className} mn-item__action`,
+      onclick: (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const sure = await confirmDialog(`Uninstall the ${what} ${x.name}?`,
-          'MCP clients can no longer use it. To have it back, install it again.', 'Uninstall');
-        if (!sure) return;
-        run(kind, `Uninstall ${x.name}`, async () => {
-          await callTool('mcp/delete-mcp-feature', { kind: what, key });
-          return `Uninstalled ${x.name}.`;
-        });
+        onclick();
       }
-    }, ['Uninstall']);
+    }, [label]);
   }
 
+  // A default (features known from clay)
+  const isDefault = (kind, x) => !known[kind]
+    || known[kind].some((k) => k.label === keyOf(kind, x) && k.location?.type === 'clay');
+
+  // Uninstall an installed feature; %mcp-server still knows of it, so it
+  // moves to "Not installed".
+  function uninstallButton(kind, x) {
+    if (isDefault(kind, x)) return null;
+    const what = KINDS[kind].noun[0];
+    return rowButton('Uninstall', 'mn-button--danger', async () => {
+      const sure = await confirmDialog(`Uninstall the ${what} ${x.name}?`,
+        'MCP clients can no longer use it', 'Uninstall');
+      if (!sure) return;
+      run(kind, `Uninstall ${x.name}`, async () => {
+        await poke('mcp-server', 'mcp-action', { [`delete-${what}`]: keyOf(kind, x) });
+        return `Uninstalled ${x.name}.`;
+      });
+    });
+  }
+
+  // 'not installed' feature
+  function knownRow(kind, k) {
+    const dude = k.location?.dude;
+    const install = rowButton('Install', '', () => run(kind, `Install ${k.label}`, async () => {
+      await poke('mcp-server', 'mcp-action', { 'install-known': { desk: k.desk, kind: KINDS[kind].noun[0], label: k.label } });
+      return `Installed ${k.label}.`;
+    }));
+    return item(k.label, dude ? `from %${dude} on %${k.desk}` : `from %${k.desk}`, null, install);
+  }
+
+  const rows = (nodes) => el('div', { className: nodes.length > 10 ? 'mn-items mn-scroll' : 'mn-items' }, nodes);
+
   function buildList(kind) {
-    const list = data[kind];
     const [one, many] = KINDS[kind].noun;
-    if (!list.length) return [el('p', { className: 'mn-empty' }, [`No ${many} yet.`])];
+    const count = (n, of) => `${of === undefined ? n : `${n} of ${of}`} ${(of ?? n) === 1 ? one : many}`;
     const q = filters[kind].value.trim().toLowerCase();
-    // by name, with mcp-server's own tools (no Uninstall) at the end
-    const sorted = [...list].sort((a, b) => isRequired(kind, a) - isRequired(kind, b) || a.name.localeCompare(b.name));
-    const shown = q ? sorted.filter((x) => SEARCH[kind](x).some((s) => (s || '').toLowerCase().includes(q))) : sorted;
-    const count = q
-      ? `${shown.length} of ${list.length} ${list.length === 1 ? one : many}`
-      : `${list.length} ${list.length === 1 ? one : many}`;
-    return [
-      el('p', { className: 'mn-hint mn-list-count' }, [count]),
-      shown.length
-        // over 10: the list scrolls inside the card, 10 rows tall
-        ? el('div', { className: shown.length > 10 ? 'mn-items mn-scroll' : 'mn-items' }, shown.map((x) => BUILD[kind](x, deleteButton(kind, x))))
-        : el('p', { className: 'mn-empty' }, [`No ${many} match “${filters[kind].value.trim()}”.`])
-    ];
+    const matches = (fields) => !q || fields.some((s) => (s || '').toLowerCase().includes(q));
+
+    const list = data[kind];
+    const shown = list
+      .filter((x) => matches(SEARCH[kind](x)))
+      .sort((a, b) => isDefault(kind, a) - isDefault(kind, b) || a.name.localeCompare(b.name));
+    const out = list.length
+      ? [
+        el('p', { className: 'mn-hint mn-list-count' }, [q ? count(shown.length, list.length) : count(list.length)]),
+        shown.length
+          ? rows(shown.map((x) => BUILD[kind](x, uninstallButton(kind, x))))
+          : el('p', { className: 'mn-empty' }, [`No ${many} match “${filters[kind].value.trim()}”.`])
+      ]
+      : [el('p', { className: 'mn-empty' }, [`No ${many} yet.`])];
+
+    // not installed: known to %mcp-server, by label
+    if (knownError[kind]) {
+      out.push(el('p', { className: 'mn-hint mn-error' }, [`Could not read the ${many} to install — ${knownError[kind]}`]));
+    }
+    const offered = (known[kind] || []).filter((k) => !k.installed);
+    if (offered.length) {
+      const found = offered
+        .filter((k) => matches(searchKnown(k)))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      out.push(el('h4', { className: 'mn-subhead' }, [`Not installed · ${q ? count(found.length, offered.length) : count(offered.length)}`]));
+      if (found.length) out.push(rows(found.map((k) => knownRow(kind, k))));
+    }
+    return out;
   }
 
   function show(kind, force) {
     if (!data[kind]) return;
-    update(kind, [data[kind], filters[kind].value.trim()], () => buildList(kind), force);
+    update(kind, [data[kind], known[kind], knownError[kind], filters[kind].value.trim()],
+      () => buildList(kind), force);
   }
 
   // --- Load / poll ---
 
+  // The installed features lists
   async function load(force) {
     const results = await Promise.allSettled(Object.entries(KINDS).map(([kind, k]) =>
       scry('mcp-server', k.path).then((json) => { data[kind] = json[k.field] || []; })));
+    await Promise.all(Object.keys(KINDS).map((kind) =>
+      scry('mcp-server', `/known/${kind}`)
+        .then((json) => { known[kind] = Array.isArray(json) ? json : []; delete knownError[kind]; })
+        .catch((err) => { known[kind] = null; knownError[kind] = err.message; })));
     const failed = results.find((r) => r.status === 'rejected');
     if (failed && Object.values(data).every((d) => d === null)) {
       pageStatus.set(loadError(failed.reason), { error: true });
@@ -307,10 +296,8 @@ function render(root) {
   }
 
   // --- Connect an MCP client ---
-  // One button per client: it makes a session (a login of its own), then
-  // shows that client's next step. Nothing keeps the session here, so
-  // leaving or pressing Done forgets it. The cookie stays hidden on screen
-  // until Show; the copy and the app links always carry it whole.
+  // One button per client: it creates a session, then
+  // shows client's next step. Nothing stores session here.
   //
   //   Cursor, VS Code  their MCP install links, opened by a second click
   //                    (an app link opened after an await can be blocked)
@@ -324,10 +311,11 @@ function render(root) {
     other: { label: 'Other' }
   };
 
-  let session = null; // {cookie, ship, local} while shown
+  let session = null; // {cookie, ship} while shown
   let client = null; // a CLIENTS key, with the session
   let reveal = false;
-  let where = 'page'; // which address: 'page' or 'local'
+  // where clients reach the ship: this page's own address
+  const url = `${location.origin}/mcp`;
 
   // the server's name in the client: urbit-zod
   const serverName = () => `urbit-${session.ship.replace(/^~/, '')}`;
@@ -339,20 +327,16 @@ function render(root) {
   };
   const claudeCommand = (url, cookie) => `claude mcp add --transport http ${serverName()} ${url} --header "Cookie: ${cookie}"`;
 
-  // what a copy gives, always with the whole cookie: the command for Claude
-  // Code; for the others the URL, then the cookie, a line each
-  const copyable = (url) => (client === 'claude-code' ? claudeCommand(url, session.cookie) : `${url}\n${session.cookie}`);
+  const copy = (url) => (client === 'claude-code' ? claudeCommand(url, session.cookie) : `${url}\n${session.cookie}`);
 
   function startFor(key) {
     run('connect', `Create a session for ${CLIENTS[key].label}`, async () => {
       session = await startSession();
       client = key;
       reveal = false;
-      where = 'page';
       buildConnect();
-      // copied straight away; a browser can refuse this long after the click
-      // (Safari does), so say so rather than claim it
-      return await copyText(copyable(`${location.origin}/mcp`))
+      // copied straight away
+      return await copyText(copy(url))
         ? 'Session created and copied to the clipboard.'
         : 'Session created. Click it to copy.';
     });
@@ -365,8 +349,6 @@ function render(root) {
         Object.entries(CLIENTS).map(([key, c]) => el('button', { type: 'button', onclick: () => startFor(key) }, [c.label]))));
       return;
     }
-    const addresses = { page: location.origin, local: session.local };
-    const url = () => `${addresses[where]}/mcp`;
     const masked = () => `${session.cookie.split('=')[0]}=${'•'.repeat(12)}`;
     const cookie = () => (reveal ? session.cookie : masked());
     const label = CLIENTS[client].label;
@@ -377,29 +359,20 @@ function render(root) {
       className: 'mn-value mn-truncate mn-copyable',
       title: 'Click to copy',
       onclick: async () => {
-        const ok = await copyText(copyable(url()));
+        const ok = await copyText(copy(url));
         sections.connect.status.set(ok ? 'Copied to the clipboard.' : 'Could not copy.', { error: !ok });
       }
     });
     const paint = () => {
-      value.textContent = client === 'claude-code' ? claudeCommand(url(), cookie())
-        : `${url()} + ${cookie()}`;
+      value.textContent = client === 'claude-code' ? claudeCommand(url, cookie())
+        : `${url} + ${cookie()}`;
     };
 
     const rows = [];
-    if (addresses.local !== addresses.page) {
-      const pick = el('select', { id: 'mcp-connect-where', onchange: (e) => { where = e.target.value; paint(); } }, [
-        el('option', { value: 'page' }, [`This page’s address (${location.host})`]),
-        el('option', { value: 'local' }, ['This ship’s machine (localhost)'])
-      ]);
-      pick.value = where;
-      rows.push(field('Client runs on', 'Use localhost when the client runs on the same machine as the ship.', [pick], pick.id));
-    }
-
     const showButton = el('button', { type: 'button', onclick: (e) => { reveal = !reveal; e.currentTarget.textContent = reveal ? 'Hide' : 'Show'; paint(); } }, [reveal ? 'Hide' : 'Show']);
     const doneButton = el('button', { type: 'button', onclick: () => { session = null; client = null; sections.connect.status.set(''); buildConnect(); } }, ['Done']);
     const controls = CLIENTS[client].app
-      ? [el('button', { type: 'button', onclick: () => { location.href = LINKS[client](url(), session.cookie); } }, [`Open in ${label}`]), showButton, doneButton]
+      ? [el('button', { type: 'button', onclick: () => { location.href = LINKS[client](url, session.cookie); } }, [`Open in ${label}`]), showButton, doneButton]
       : [showButton, doneButton];
     const hint = CLIENTS[client].app
       ? `${label} asks before adding it. Click it to copy again. Anyone with this cookie controls your ship.`
@@ -407,9 +380,8 @@ function render(root) {
         ? 'Paste it in a terminal. Click it to copy again. Anyone with this cookie controls your ship.'
         : 'Click it to copy again. Anyone with this cookie controls your ship.';
 
-    // [label][what the client gets, the warning under it][buttons]
+    // [what the client gets, the warning under it][buttons]
     rows.push(el('div', { className: 'mn-field mn-access' }, [
-      el('span', { className: 'mn-field__label' }, [client === 'other' ? 'MCP access' : label]),
       el('div', { className: 'mn-access__value' }, [
         value,
         el('p', { className: 'mn-field__hint mn-error' }, [hint])
@@ -422,8 +394,7 @@ function render(root) {
 
   mount([
     section('connect', 'Connect an MCP client', [
-      'Pick the app to connect. Cursor and VS Code open with the server ready to add; Claude Code gets a command to paste in a terminal; Other gives the URL and cookie for any MCP client’s Cookie header.',
-      'Each gets a login of its own, so logging out of this page leaves it connected.'
+      'Pick the app to connect.'
     ]),
     ...Object.entries(KINDS).map(([kind, k]) => section(kind, k.heading, k.help, [filterBox(kind)]))
   ], load);

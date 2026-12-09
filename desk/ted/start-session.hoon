@@ -44,7 +44,6 @@
 :~  cookie+s+(crip cookie)
     sid+s+(crip sid)
     ship+s+(scot %p our.bowl)
-    local+s+local
 ==
 ::
 ++  fail
