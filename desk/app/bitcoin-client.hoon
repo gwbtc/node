@@ -2433,6 +2433,7 @@
         del
   ::
       %tx
+    ?.  activate-mempool  cor
     =*  txn  transaction.msg
     =/  wtx  (make-wtxid:b-ser txn)
     ?:  (~(has by mempool) wtx)  cor
