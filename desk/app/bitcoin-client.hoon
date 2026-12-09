@@ -53,6 +53,32 @@
 ::
 +$  block-cache         (map block-height block)
 ::
++$  state-3
+  $:  =network:b-net
+      =protocol-version:b-net
+      =services:b-net
+      =config
+      =earth-peers
+      =earth-addresses
+      =earth-blacklist
+      next-blacklist-timer=time
+      =pending-block-hash-reqs
+      =pending-block-height-reqs
+      =header-sync-req
+      =tx-inv-broadcast-queue
+      =tx-broadcast-cache
+      =best-block
+      =bh-index
+      =best-filter-header
+      =filter-headers
+      =filter-cache
+      =block-headers
+      =block-cache
+      activate-mempool=_|
+      next-mempool-timer=time
+      =mempool
+  ==
+::
 +$  state-2
   $:  =network:b-net
       =protocol-version:b-net
@@ -156,14 +182,15 @@
     ==
   --
 +$  state-n
-  $%  [%2 state-2]
+  $%  [%3 state-3]
+      [%2 state-2]
       [%1 state-1]
       [%0 state-0]
   ==
 +$  card  card:agent:gall
 --
 ::
-=+  [%2 *state-2]
+=+  [%3 *state-3]
 =*  state  -
 =>
 ::
@@ -200,6 +227,7 @@
     ~&   >   [%priority-peers get-priority-peer-count]
     ~&  >>   [%filter-cache ~(wyt in filter-cache)]
     ~&  >>   [%block-cache ~(wyt in block-cache)]
+    ~&  >>>  [%mempool activate-mempool ~(wyt in mempool)]
     cor
   ::
   ?:  ?=(%bitcoin-client-connect-peer mak)          :: TODO: remove this once the boot script no longer needs it
@@ -244,7 +272,7 @@
   ::
       %disconnect-peer
     =*  erp  p.act
-    %+  disconnect-peer
+    %^  disconnect-peer  &
         ~
         erp
   ::
@@ -252,7 +280,7 @@
     =*  erp  earth-address.p.act
     =/  ban  [reason.p.act expiration.p.act]
     ?:  (~(has by earth-peers) erp)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ban
           erp
     %+  blacklist-address
@@ -279,7 +307,7 @@
       %del-address
     =*  erp  p.act
     =?  cor  (~(has by earth-peers) erp)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ~
           erp
     %-  del-address
@@ -354,6 +382,37 @@
             het          +(het)
             block-cache  (~(del by block-cache) het)
         ==
+      ::
+          %mempool
+      ?:  =(activate-mempool p.fig)  cor
+      =.  activate-mempool  p.fig
+      =.  cor  refresh-peers
+      %-  emit
+      %~  mempool-is-active  make-update  ~
+      ::
+          %mempool-max-txs
+      =.  mempool-max-txs.config  p.fig
+      =/  mem  ~(tap by mempool)
+      =/  siz  (lent mem)
+      ?:  (lte siz p.fig)  cor
+      =/  kil  (sub siz p.fig)
+      =^  del  mempool
+        =.  mem
+          %+  sort  mem
+          |=  [a=[k=wtxid v=mempool-entry] b=[k=wtxid v=mempool-entry]]
+          %+  lth
+              time.v.a
+              time.v.b
+        :_  (~(gas by *^mempool) (slag kil mem))
+        %-  silt
+        %+  turn  (scag kil mem)
+        |=  [wtx=wtxid mempool-entry]
+        :-  wtx
+            %evicted
+      %-  emit
+      %-  res:~(mempool make-update ~)
+      :-  %del
+          del
       ::
       ==
     %=  $
@@ -730,6 +789,39 @@
     :~  [%getdata [%msg-witness-block haz] ~]
     ==
   ::
+      [%mempool-is-active ~]
+    %-  emit
+    %~  mempool-is-active  make-update  ~^src.bowl
+  ::
+      [%mempool ~]
+    ?.  activate-mempool  !!
+    %-  emit
+    %-  res:~(mempool make-update ~^src.bowl)
+    :-  %all
+        mempool
+  ::
+      [%mempool %wtxid wtxid=@ta ~]
+    ?.  activate-mempool  !!
+    =/  wtx  (slav %ux wtxid.poe)
+    =/  mem  (~(get by mempool) wtx)
+    ?~  mem  cor
+    %-  emit
+    %-  ~(res ~(mempool-by-wtxid make-update ~^src.bowl) wtx)
+    :-  wtx
+        u.mem
+  ::
+      [%mempool %script-hash script-hash=@ta ~]
+    ?.  activate-mempool  !!
+    =/  haz  (slav %ux script-hash.poe)
+    =/  mes  (find-script-hash-in-mempool haz)
+    %-  emil
+    %+  turn  mes
+    |=  [wtx=wtxid mem=mempool-entry]
+    ^-  card
+    %-  ~(res ~(mempool-by-script-hash make-update ~^src.bowl) haz)
+    :-  wtx
+        mem
+  ::
       [%peers ~]
     %-  emit
     %-  ~(peers make-update ~^src.bowl)
@@ -776,6 +868,7 @@
     ?+  +<.sin  cor
     ::
         %received
+      ?>  =(wir name.sin)
       =^  mes  buffer.erd  (~(read ne:b-ser network) octs.sin buffer.erd)
       =?  last-heard.erd  .?(mes)  [~ now.bowl]
       =.  cor  (update-peer erp erd)
@@ -792,6 +885,7 @@
     ::
         %connected
       ~?  verb.config  [%tcp-connected erp]
+      ?>  =(wir name.sin)
       %-  emil
       :-  (set-peer-handshake-timeout-timer erp)
       :_  ~
@@ -802,19 +896,19 @@
     ::
         %closed
       ~?  verb.config  [%tcp-closed erp p.sin]
+      ?>  =(wir name.sin)
       ?-  -.p.sin
       ::
-          %tls    (disconnect-peer ~ erp)
-          %peer   (disconnect-peer ~ erp)
-          %close  (disconnect-peer ~ erp)
-          %local  (disconnect-peer ~ erp)
+          %peer   (disconnect-peer | ~ erp)
+          %close  (disconnect-peer | ~ erp)
+          %local  (disconnect-peer | ~ erp)
       ::
           %connect
         ?-  p.p.sin
-            %unresolved  (disconnect-peer ~ erp)
-            %invalid     (disconnect-peer ~ erp)
-            %refused     (disconnect-peer ['tcp error: refused' ~ ~d3] erp)
-            %timeout     (disconnect-peer ['tcp error: timeout' ~ ~d3] erp)
+            %taken    (disconnect-peer | ~ erp)
+            %invalid  (disconnect-peer | ~ erp)
+            %refused  (disconnect-peer | ['tcp error: refused' ~ ~d3] erp)
+            %timeout  (disconnect-peer | ['tcp error: timeout' ~ ~d3] erp)
         ==
       ::
       ==
@@ -827,7 +921,7 @@
     ?~  erd  cor
     ?.  ?=([%behn %wake *] sin)  cor
     ?:  handshake-done.u.erd  cor
-    %+  disconnect-peer
+    %^  disconnect-peer  &
         ['handshake timeout' ~ ~d1]
         erp
   ::
@@ -838,7 +932,7 @@
     ?.  ?=([%behn %wake *] sin)  cor
     :: if the previous ping hasn't been answered, disconnect and ban
     ?:  .?(outbound-ping.u.erd)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['ping timeout' ~^~d3]
           erp
     %-  send-ping
@@ -960,12 +1054,27 @@
     %-  emil
         caz
   ::
-      [%explorer %file-update ~]
-    ?.  ?=([%clay %writ *] sin)  cor
-    ~?  verb.config  'updating explorer ui'
-    =.  cor  (emil set-explorer-ui)
-    =.  cor  (emit watch-explorer-ui-files)
-    cor
+      [%timer %mempool-cleanup ~]
+    =^  del  mempool
+      %-  ~(rep by mempool)
+      |=  $:  [key=wtxid val=mempool-entry]
+              del=(set [wtxid %evicted])
+              acc=^mempool
+          ==
+      ?:  (gte (sub now.bowl time.val) mempool-expiry-duration.config)
+        :_  acc
+        %-  ~(put in del)
+        :-  key
+            %evicted
+      :-  del
+      %+  ~(put by acc)
+          key
+          val
+    =?  cor  |(activate-mempool .?(mempool))  schedule-mempool-cleanup
+    %-  emit
+    %-  res:~(mempool make-update ~)
+    :-  %del
+        del
   ::
   ==
 ::
@@ -1064,6 +1173,130 @@
       ind      +(ind)
       txs.bok  t.txs.bok
   ==
+::
+++  calc-transaction-weight
+  |=  txn=transaction
+  ^-  weight
+  =/  leg  en-abet:(en-legacy-transaction:en:b-ser txn)
+  =/  seg  en-abet:(en-transaction:en:b-ser txn)
+  %+  add
+      (sub wid.seg wid.leg)
+      (mul wid.leg 4)
+::
+++  find-script-hash-in-mempool
+  |=  haz=script-hash
+  ^-  (list [wtxid mempool-entry])
+  %-  ~(rep by mempool)
+  |=  [[key=wtxid val=mempool-entry] acc=(list [wtxid mempool-entry])]
+  ?.  (transaction-has-script-hash haz transaction.val)  acc
+  :_  acc
+  :-  key
+      val
+::
+++  transaction-has-script-hash
+  |=  [haz=script-hash txn=transaction]
+  ^-  ?
+  %+  lien  outputs.txn
+  |=  out=transaction-output
+  .=  haz
+  %-  shay
+      script-pubkey.out
+::
+++  make-mempool-short-ids
+  |=  [nonce=@ud hed=block-header]
+  ^-  (map short-id=@ux =wtxid)
+  =/  key
+    ^-  @ux
+    =/  en-core  (en-block-header:en:b-ser hed)
+    =.  en-core  (en-prep:en-core 8 nonce)
+    %+  end  [3 16]
+    %-  shay
+        en-abet:en-core
+  %-  ~(rep by mempool)
+  |=  [[wtx=wtxid mem=mempool-entry] acc=(map @ux wtxid)]
+  :: compact block version 2 uses wtxid
+  =/  sid
+    %+  end  [3 6]
+    =<  dat
+    %+  siphash
+        [16 key]
+        [32 wtx]
+  %+  ~(put by acc)
+      sid
+      wtx
+::
+++  siphash                                  :: NOTE: move to independant library
+  |=  [k=byts m=byts]
+  ^-  byts
+  |^
+  ?>  =(wid.k 16)
+  ?>  (lte (met 3 dat.k) wid.k)
+  ?>  (lte (met 3 dat.m) wid.m)
+  (fin (comp m (init dat.k)))
+  :: Initialise internal state
+  ::
+  ++  init
+    |=  k=@
+    ^-  [@ @ @ @]
+    =/  k0=@  (end [6 1] k)
+    =/  k1=@  (cut 6 [1 1] k)
+    :^    (mix k0 0x736f.6d65.7073.6575)
+        (mix k1 0x646f.7261.6e64.6f6d)
+      (mix k0 0x6c79.6765.6e65.7261)
+    (mix k1 0x7465.6462.7974.6573)
+  ::
+  :: Compression rounds
+  ++  comp
+    |=  [m=byts v=[v0=@ v1=@ v2=@ v3=@]]
+    ^-  [@ @ @ @]
+    =/  len=@ud  (div wid.m 8)
+    =/  last=@  (lsh [3 7] (mod wid.m 256))
+    =|  i=@ud
+    =|  w=@
+    |-
+    =.  w  (cut 6 [i 1] dat.m)
+    ?:  =(i len)
+      =.  v3.v  (mix v3.v (mix last w))
+      =.  v  (rnd (rnd v))
+      =.  v0.v  (mix v0.v (mix last w))
+      v
+    %=  $
+      v  =.  v3.v  (mix v3.v w)
+         =.  v  (rnd (rnd v))
+         =.  v0.v  (mix v0.v w)
+         v
+      i  (add i 1)
+    ==
+  ::
+  :: Finalisation rounds
+  ++  fin
+    |=  v=[v0=@ v1=@ v2=@ v3=@]
+    ^-  byts
+    =.  v2.v  (mix v2.v 0xff)
+    =.  v  (rnd (rnd (rnd (rnd v))))
+    :-  8
+    :(mix v0.v v1.v v2.v v3.v)
+  ::
+  :: Sipround
+  ++  rnd
+    |=  [v0=@ v1=@ v2=@ v3=@]
+    ^-  [@ @ @ @]
+    =.  v0  (~(sum fe 6) v0 v1)
+    =.  v2  (~(sum fe 6) v2 v3)
+    =.  v1  (~(rol fe 6) 0 13 v1)
+    =.  v3  (~(rol fe 6) 0 16 v3)
+    =.  v1  (mix v1 v0)
+    =.  v3  (mix v3 v2)
+    =.  v0  (~(rol fe 6) 0 32 v0)
+    =.  v2  (~(sum fe 6) v2 v1)
+    =.  v0  (~(sum fe 6) v0 v3)
+    =.  v1  (~(rol fe 6) 0 17 v1)
+    =.  v3  (~(rol fe 6) 0 21 v3)
+    =.  v1  (mix v1 v2)
+    =.  v3  (mix v3 v0)
+    =.  v2  (~(rol fe 6) 0 32 v2)
+    [v0 v1 v2 v3]
+  --
 ::
 ++  make-block-info
   |=  [het=block-height haz=block-hash wok=chainwork]
@@ -1249,6 +1482,39 @@
       ==
     --
   ::
+  ++  mempool-is-active
+    ^-  card
+    =/  dat  `mempool-is-active:update`activate-mempool
+    =/  paf  /mempool-is-active
+    %+  fact  paf  [%mempool-is-active dat]
+  ::
+  ++  mempool
+    |%
+    ++  sub  /mempool
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool:update
+      %^  fact  sub  %mempool  dat
+    --
+  ::
+  ++  mempool-by-wtxid
+    |_  wtx=wtxid
+    ++  sub  /mempool/wtxid/[(scot %ux wtx)]
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool-by-wtxid:update
+      %^  fact  sub  %mempool-by-wtxid  dat
+    --
+  ::
+  ++  mempool-by-script-hash
+    |_  haz=script-hash
+    ++  sub  /mempool/script-hash/[(scot %ux haz)]
+    ++  end  (kick sub)
+    ++  res
+      |=  dat=mempool-by-script-hash:update
+      %^  fact  sub  %mempool-by-script-hash  dat
+    --
+  ::
   ++  peers
     |=  dat=peers:update
     ^-  card
@@ -1282,6 +1548,12 @@
   =.  next-blacklist-timer  (add now.bowl blacklist-cleanup-interval.config)
   %-  emit
       set-blacklist-cleanup-timer
+::
+++  schedule-mempool-cleanup
+  ^+  cor
+  =.  next-mempool-timer  (add now.bowl mempool-cleanup-interval.config)
+  %-  emit
+      set-mempool-cleanup-timer
 ::
 ++  timer
   |_  wir=wire
@@ -1327,6 +1599,20 @@
   %~  end
       timer
       /timer/blacklist-cleanup
+::
+++  set-mempool-cleanup-timer
+  ^-  card
+  %.  mempool-cleanup-interval.config
+  %~  set
+      timer
+      /timer/mempool-cleanup
+::
+++  end-mempool-cleanup-timer
+  ^-  card
+  %.  next-mempool-timer
+  %~  end
+      timer
+      /timer/mempool-cleanup
 ::
 ++  set-tx-inv-broadcast-queue-timer
   ^-  card
@@ -1602,13 +1888,13 @@
       erd
 ::
 ++  disconnect-peer
-  |=  [ban=$@(~ [reason=@t expiration=(unit @dr)]) erp=earth-address]
+  |=  [close-tcp=? ban=$@(~ [reason=@t expiration=(unit @dr)]) erp=earth-address]
   ^+  cor
   =/  was-synced  is-fully-synced
   =/  erd  (~(get by earth-peers) erp)
   ?~  erd  cor
   =.  earth-peers  (~(del by earth-peers) erp)
-  =.  cor  (emit ~(close tcp erp))
+  =?  cor  close-tcp  (emit ~(close tcp erp))
   =.  cor
     ?^  ban  (blacklist-address erp ban)
     =/  ard  (~(got by earth-addresses) erp)
@@ -1635,6 +1921,16 @@
   ?.  was-synced  cor
   %-  emit
   %~  is-synced  make-update  ~
+::
+++  refresh-peers
+  ^+  cor
+  =/  pez  ~(tap by earth-peers)
+  |-
+  ?~  pez  cor
+  =.  cor  (disconnect-peer & ~ p.i.pez)
+  %=  $
+      pez  t.pez
+  ==
 ::
 ++  del-address
   |=  erp=earth-address
@@ -1668,6 +1964,7 @@
       services    services
       time        (en-earth-time now.bowl)
       user-agent  'urbit'
+      relay       activate-mempool
   ==
 ::
 ++  make-getcfheaders-message
@@ -1906,19 +2203,19 @@
       %version
     ~?  verb.config  msg
     ?:  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['version message after handshake' ~^~d10]
           erp
     ?:  got-version.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['redundant version message' ~^~d10]
           erp
     ?:  (lth version.msg minimum-peer-protocol-version.config)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['incompatible protocol version' ~^~d3]
           erp
     ?.  (peer-services-are-sufficient services.msg)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['insufficient services' ~^~d3]
           erp
     =:  got-version.erd      &
@@ -1929,18 +2226,21 @@
     %-  emit
     %-  ~(send tcp erp)
     %-  ~(write ne:b-ser network)
-    :~  [%sendheaders ~]
+    :+  [%sendheaders ~]
         [%sendaddrv2 ~]
+    ?.  activate-mempool  ~
+    :~  [%wtxidrelay ~]
+        [%sendcmpct | 2]
     ==
   ::
       %wtxidrelay
     ~?  verb.config  msg
     ?:  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['wtxidrelay message after handshake' ~^~d10]
           erp
     ?.  got-version.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['wtxidrelay message before version message' ~^~d10]
           erp
     =.  wtxidrelay.erd  &
@@ -1949,11 +2249,11 @@
       %verack
     ~?  verb.config  msg
     ?:  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['verack message after handshake' ~^~d10]
           erp
     ?.  got-version.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['verack message before version message' ~^~d10]
           erp
     =.  handshake-done.erd  &
@@ -1972,7 +2272,7 @@
   ::
       %ping
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['ping message before handshake' ~^~d10]
           erp
     %-  emit
@@ -1983,7 +2283,7 @@
   ::
       %pong
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['pong message before handshake' ~^~d10]
           erp
     ?~  outbound-ping.erd  cor
@@ -2003,11 +2303,11 @@
       %addr
     ~?  verb.config  [%addr (lent addresses.msg)]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addr message before handshake' ~^~d10]
           erp
     ?:  =(~ addresses.msg)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addr message with null addresses' ~^~d10]
           erp
     %+  handle-addrv2  erp
@@ -2024,11 +2324,11 @@
       %addrv2
     ~?  verb.config  [%addrv2 (lent addresses.msg)]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addrv2 message before handshake' ~^~d10]
           erp
     ?:  =(~ addresses.msg)
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['addrv2 message with null addresses' ~^~d10]
           erp
     %+  handle-addrv2
@@ -2038,15 +2338,50 @@
       %inv
     ~?  verb.config  %inv
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['inv message before handshake' ~^~d10]
           erp
-    :: TODO: handle block invs by sending getheaders
+    =/  inv
+      =-  %_  -
+              msg-block  (flop msg-block)
+              msg-tx     (flop msg-tx)
+              msg-wtx    (flop msg-wtx)
+          ==
+      %+  roll  inventory.msg
+      |=  $:  [type=inventory-type:b-net hash=@ux]
+          $=  acc
+          $:  msg-block=(list block-hash)
+              msg-tx=(list txid)
+              msg-wtx=(list wtxid)
+          ==  ==
+      ?+  type  acc
+          :: %msg-block  acc(msg-block [hash msg-block])
+          %msg-tx     acc(msg-tx [hash msg-tx.acc])
+          %msg-wtx    acc(msg-wtx [hash msg-wtx.acc])
+      ==
+    ?^  msg-tx.inv
+      %^  disconnect-peer  &
+          ['sent msg-tx instead of msg-wtx' ~^~d10]
+          erp
+    =?  cor  .?(msg-wtx.inv)
+      =/  dat
+        ^-  inventory:b-net
+        %+  murn  msg-wtx.inv
+        |=  wtx=wtxid
+        ?:  (~(has by mempool) wtx)  ~
+        :+  ~
+            %msg-wtx
+            wtx
+      %-  emit
+      %-  ~(send tcp erp)
+      %-  ~(write ne:b-ser network)
+      :~  [%getdata dat]
+      ==
     cor
   ::
       %getdata
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['getdata message before handshake' ~^~d10]
           erp
     |-
@@ -2074,9 +2409,75 @@
         inventory.msg  t.inventory.msg
     ==
   ::
+      %cmpctblock
+    =/  haz  (make-block-hash:b-ser block-header.msg)
+    ?>  =(haz block-hash.best-block)
+    =/  dis  (make-mempool-short-ids nonce.msg block-header.msg)
+    =/  matches
+      %+  murn  shortids.msg
+      |=  shortid=@ux
+      %-  ~(get by dis)
+          shortid
+    =^  del  mempool
+      =/  del  *(set [wtxid %confirmed])
+      |-
+      ?~  matches  [del mempool]
+      %=  $
+          matches  t.matches
+          mempool  (~(del by mempool) i.matches)
+          del      (~(put in del) [i.matches %confirmed])
+      ==
+    %-  emit
+    %-  res:~(mempool make-update ~)
+    :-  %del
+        del
+  ::
+      %tx
+    ?.  activate-mempool  cor
+    =*  txn  transaction.msg
+    =/  wtx  (make-wtxid:b-ser txn)
+    ?:  (~(has by mempool) wtx)  cor
+    =/  new
+      ^-  mempool-entry
+      :*  now.bowl
+          (make-txid:b-ser txn)
+          (calc-transaction-weight txn)
+          txn
+      ==
+    =.  mempool  (~(put by mempool) wtx new)
+    =.  cor
+      =/  ous
+        %~  tap  in
+        %+  roll  outputs.txn
+        |=  [out=transaction-output acc=(set script-hash)]
+        %-  ~(put in acc)
+        %-  shay
+            script-pubkey.out
+      %-  emil
+      :+  (res:~(mempool make-update ~) [%put wtx new])
+          (~(res ~(mempool-by-wtxid make-update ~) wtx) wtx new)
+      %+  turn  ous
+      |=  haz=script-hash
+          (~(res ~(mempool-by-script-hash make-update ~) haz) wtx new)
+    ?.  (gth ~(wyt in mempool) mempool-max-txs.config)  cor
+    =/  old
+      =<  wtxid.old
+      %-  ~(rep by mempool)
+      |=  [[key=wtxid val=mempool-entry] old=[=wtxid =mempool-entry]]
+      ?:  (lte time.val time.mempool-entry.old)  old
+      :-  key
+          val
+    =.  mempool  (~(del by mempool) old)
+    =.  cor
+      %-  emit
+      %-  res:~(mempool make-update ~)
+      :-  %del
+          (silt [old %evicted] ~)
+    cor
+  ::
       %block
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['block message before handshake' ~^~d10]
           erp
     :: find a known, valid header corresponding to this block,
@@ -2089,7 +2490,7 @@
     =/  mer  (make-merkle-root:b-val +.bok)
     ?.  =(mer merkle-root.block-header.hed)
       ~?  verb.config  %block-merkle-root-verification-fail
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['block failed merkle root verification' ~^~d10]
           erp
     =?  block-cache  (height-is-in-cache-range het block-cache-range.config)
@@ -2167,7 +2568,7 @@
   ::
       %cfilter
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['cfilter message before handshake' ~^~d10]
           erp
     ?>  =(0 filter-type.msg)
@@ -2205,7 +2606,7 @@
           fil
     ?.  =(fed this-filter-header)
       ~?  verb.config  %block-filter-verification-fail
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['cfilter failed verification' ~^~d10]
           erp
     =?  filter-cache  (height-is-in-cache-range het filter-cache-range.config)
@@ -2268,7 +2669,7 @@
       %cfheaders
     ~?  verb.config  [%filter-headers-from erp]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['cfheaders message before handshake' ~^~d10]
           erp
     =/  len  (lent filter-hashes.msg)
@@ -2343,7 +2744,7 @@
       %headers
     ~?  verb.config  [%headers-from erp]
     ?.  handshake-done.erd
-      %+  disconnect-peer
+      %^  disconnect-peer  &
           ['headers message before handshake' ~^~d10]
           erp
     =/  is-sync-response
@@ -2395,7 +2796,7 @@
         %invalid
       ~?  verb.config  [%invalid-block-header block-hash.val validation-checks.val hed]
       =.  cor
-        %+  disconnect-peer
+        %^  disconnect-peer  &
             ['invalid block header' ~^~d10]
             erp
       ?:  |(?=(^ header-sync-req) is-fully-synced)  cor
@@ -2471,6 +2872,12 @@
               ==
             %=  $
                 height-reqs  t.height-reqs
+            ==
+          =?  cor  &(activate-mempool =(~ t.headers.msg) block-headers-are-synced)
+            %-  emit
+            %-  ~(send tcp erp)
+            %-  ~(write ne:b-ser network)
+            :~  [%getdata [%msg-cmpct-block block-hash.best-block] ~]  :: TODO: pending req state for compact blocks
             ==
           cor
         %=  $
@@ -2617,82 +3024,32 @@
   ::
   ++  open
     ^-  card
+    =/  wir  wire
     =/  ady
       ?+  net-id.erp  !!
           %ipv4  [%if `@if``@`address.erp port.erp]
           %ipv6  [%is `@is``@`address.erp port.erp]
       ==
-    :*  %pass  wire  %arvo  %m
-        %connect  |  ady
+    :*  %pass  wir  %arvo  %m
+        %connect  wir  ady
     ==
   ::
   ++  close
     ^-  card
-    :*  %pass  wire  %arvo  %m
-        %close  ~
+    =/  wir  wire
+    :*  %pass  wir  %arvo  %m
+        %close  wir
     ==
   ::
   ++  send
     |=  dat=octs
     ^-  card
-    :*  %pass  wire  %arvo  %m
-        %send  dat
+    =/  wir  wire
+    :*  %pass  wir  %arvo  %m
+        %send  wir  dat
     ==
   ::
   --
-::
-++  set-explorer-ui
-  ^-  (list card)
-  =/  bek  /[(scot %p p.byk.bowl)]/[q.byk.bowl]/[(scot %da now.bowl)]
-  =/  html-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'text/html'] ~]
-    :-  ~
-    %-  as-octt:mimes:html
-    %-  en-xml:html
-    ;html(our +:(scow %p our.bowl))
-      ;head
-        ;meta(charset "utf-8");
-        ;meta(name "viewport", content "width=device-width, initial-scale=1");
-        ;title:"Bitcoin Explorer"
-        ;link(href "explorer.css", rel "stylesheet");
-      ==
-      ;body
-        ;script(src "explorer.js");
-      ==
-    ==
-  =/  css-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'text/css'] ~]
-    :-  ~
-    %-  as-octs:mimes:html
-    .^  @t
-        %cx
-        (weld bek /fil/explorer/css)
-    ==
-  =/  js-res
-    ^-  cache-entry:eyre
-    :-  &
-    :-  %payload
-    :-  [200 ['Content-Type' 'application/javascript'] ~]
-    :-  ~
-    %-  as-octs:mimes:html
-    .^  @t
-        %cx
-        (weld bek /fil/explorer/js)
-    ==
-  :~  [%pass /explorer/set-response/html %arvo %e %set-response '/explorer' ~ html-res]
-      [%pass /explorer/set-response/css %arvo %e %set-response '/explorer.css' ~ css-res]
-      [%pass /explorer/set-response/js %arvo %e %set-response '/explorer.js' ~ js-res]
-  ==
-::
-++  watch-explorer-ui-files
-  ^-  card
-  [%pass /explorer/file-update %arvo %c %warp our.bowl q.byk.bowl [~ %next %z da+now.bowl /fil/explorer]]
 ::
   ::
 ::
@@ -2718,12 +3075,13 @@
       blacklist-cleanup-interval                   ~d1
       filter-cache-range                           100.000
       block-cache-range                            144
+      mempool-cleanup-interval                     ~h1
+      mempool-expiry-duration                      ~h4
+      mempool-max-txs                              80.000
   ==
 ::
 ++  init
   ^+  cor
-  =.  cor  (emil set-explorer-ui)
-  =.  cor  (emit watch-explorer-ui-files)
   :: %mainnet by default
   :: in order to use a test network, change the parameter below.
   :: (if the agent was already running, you must nuke it and rebuild)
@@ -2736,6 +3094,7 @@
   =*  wok  chainwork.val
   =.  config  init-config
   =.  cor  schedule-blacklist-cleanup
+  =?  cor  activate-mempool  schedule-mempool-cleanup
   %_  cor
       services       services(node-witness &)
   ::
@@ -2757,12 +3116,44 @@
   =/  old  !<(state-n vaz)
   =?  old  ?=(%0 -.old)  (state-0-to-1 old)
   =?  old  ?=(%1 -.old)  (state-1-to-2 old)
-  ?>       ?=(%2 -.old)
+  =?  old  ?=(%2 -.old)  (state-2-to-3 old)
+  ?>       ?=(%3 -.old)
   =.  state  old
   =.  cor  connect-to-more-peers
   =.  cor  (emit end-blacklist-cleanup-timer)
   =.  cor  schedule-blacklist-cleanup
+  =?  cor  .?(mempool)  (emit end-mempool-cleanup-timer)
+  =?  cor  .?(mempool)  schedule-mempool-cleanup
   cor
+::
+++  state-2-to-3
+  |=  [%2 old=state-2]
+  :-  %3
+  ^-  state-3
+  :*  network.old
+      protocol-version.old
+      services.old
+      init-config
+      earth-peers.old
+      earth-addresses.old
+      earth-blacklist.old
+      next-blacklist-timer.old
+      pending-block-hash-reqs.old
+      pending-block-height-reqs.old
+      header-sync-req.old
+      tx-inv-broadcast-queue.old
+      tx-broadcast-cache.old
+      best-block.old
+      bh-index.old
+      best-filter-header.old
+      filter-headers.old
+      filter-cache.old
+      block-headers.old
+      block-cache.old
+      |
+      *@da
+      *^mempool
+  ==
 ::
 ++  state-1-to-2
   |=  [%1 old=state-1]

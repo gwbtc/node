@@ -38,6 +38,14 @@
       (tagged 'block-by-height' (block-update-json p.upd))
         %transaction
       (tagged 'transaction' (transaction-update-json p.upd))
+        %mempool-is-active
+      (tagged 'mempool-is-active' [%b p.upd])
+        %mempool
+      (tagged 'mempool' (mempool-json p.upd))
+        %mempool-by-wtxid
+      (tagged 'mempool-by-wtxid' (mempool-item-json p.upd))
+        %mempool-by-script-hash
+      (tagged 'mempool-by-script-hash' (mempool-item-json p.upd))
         %peers
       (tagged 'peers' (peers-json p.upd))
         %addresses
@@ -101,6 +109,9 @@
       ['blacklist-cleanup-interval' (decimal (en-earth-duration-milliseconds blacklist-cleanup-interval.fig))]
       ['filter-cache-range' (decimal filter-cache-range.fig)]
       ['block-cache-range' (decimal block-cache-range.fig)]
+      ['mempool-cleanup-interval' (decimal (en-earth-duration-milliseconds mempool-cleanup-interval.fig))]
+      ['mempool-expiry-duration' (decimal (en-earth-duration-milliseconds mempool-expiry-duration.fig))]
+      ['mempool-max-txs' (decimal mempool-max-txs.fig)]
   ==
 ::
 ++  best-block-json
@@ -207,6 +218,54 @@
       ['txid' (hex 32 txid.dat)]
       ['wtxid' (hex 32 wtxid.dat)]
       ['transaction' (transaction-json transaction.dat)]
+  ==
+::
+++  mempool-json
+  |=  dat=mempool:update
+  ^-  ^json
+  ?-  -.dat
+      %all
+    %-  object
+    :~  ['type' [%s 'all']]
+        ['mempool' [%a (turn ~(tap by mempool.dat) mempool-item-json)]]
+    ==
+      %put
+    %-  object
+    :~  ['type' [%s 'put']]
+        ['wtxid' (hex 32 wtxid.dat)]
+        ['entry' (mempool-entry-json mempool-entry.dat)]
+    ==
+      %del
+    %-  object
+    :~  ['type' [%s 'del']]
+        ['dels' [%a (turn ~(tap in dels.dat) mempool-deletion-json)]]
+    ==
+  ==
+::
+++  mempool-deletion-json
+  |=  [wtx=wtxid reason=?(%evicted %confirmed)]
+  ^-  ^json
+  %-  object
+  :~  ['wtxid' (hex 32 wtx)]
+      ['reason' [%s reason]]
+  ==
+::
+++  mempool-item-json
+  |=  [wtx=wtxid ent=mempool-entry]
+  ^-  ^json
+  %-  object
+  :~  ['wtxid' (hex 32 wtx)]
+      ['entry' (mempool-entry-json ent)]
+  ==
+::
+++  mempool-entry-json
+  |=  ent=mempool-entry
+  ^-  ^json
+  %-  object
+  :~  ['time' (decimal (en-earth-time time.ent))]
+      ['txid' (hex 32 txid.ent)]
+      ['weight' (decimal weight.ent)]
+      ['transaction' (transaction-json transaction.ent)]
   ==
 ::
 ++  transaction-json

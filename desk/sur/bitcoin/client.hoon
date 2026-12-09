@@ -20,6 +20,9 @@
       blacklist-cleanup-interval=@dr
       filter-cache-range=@ud
       block-cache-range=@ud
+      mempool-cleanup-interval=@dr
+      mempool-expiry-duration=@dr
+      mempool-max-txs=@ud
   ==
 ::
 +$  bitcoin-client-action
@@ -46,6 +49,10 @@
       [%block-by-hash p=block-by-hash:update]
       [%block-by-height p=block-by-height:update]
       [%transaction p=transaction:update]
+      [%mempool-is-active p=mempool-is-active:update]
+      [%mempool p=mempool:update]
+      [%mempool-by-wtxid p=mempool-by-wtxid:update]
+      [%mempool-by-script-hash p=mempool-by-script-hash:update]
       [%peers p=peers:update]
       [%addresses p=addresses:update]
       [%blacklist p=blacklist:update]
@@ -73,6 +80,8 @@
       [%target-priority-peers p=@ud]
       [%filter-cache-range p=@ud]
       [%block-cache-range p=@ud]
+      [%mempool p=?]
+      [%mempool-max-txs p=@ud]
   ==
 ::
 ++  update
@@ -135,6 +144,18 @@
         =wtxid
         =^transaction
     ==
+  ::
+  +$  mempool-is-active  ?
+  ::
+  +$  mempool
+    $%  [%all =^mempool]
+        [%put =wtxid =mempool-entry]
+        [%del dels=(set [=wtxid reason=?(%evicted %confirmed)])]
+    ==
+  ::
+  +$  mempool-by-wtxid  [=wtxid mempool-entry]
+  ::
+  +$  mempool-by-script-hash  [=wtxid mempool-entry]
   ::
   +$  peers
     $%  [%all peers=(map earth-address earth-peer-info)]
@@ -211,6 +232,14 @@
       =confirmations
       =next-block-hash
       =chainwork
+  ==
+::
++$  mempool  (map wtxid mempool-entry)
++$  mempool-entry
+  $:  =time
+      =txid
+      =weight
+      =transaction
   ==
 ::
 --

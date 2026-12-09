@@ -1,3 +1,5 @@
 :~  %bitcoin-client
+    %observatory
     %utilities-fileserver
 ==
+
