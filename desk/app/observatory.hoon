@@ -27,22 +27,7 @@
 ++  poke
   |=  [mak=mark vaz=vase]
   ^+  cor
-  ?+  mak  ~|(bad-poke/mak !!)
-  ::
-      %handle-http-request
-    =+  !<  [rid=@ta req=inbound-request:eyre]  vaz
-    ?+  method.request.req  !!
-    ::
-        %'GET'
-      %-  emil
-      %^  make-direct-http-cards  rid  [200 ['Content-Type' 'text/html'] ~]
-      :-  ~
-      %-  as-octt:mimes:html
-      %-  en-xml:html  web-page
-    ::
-    ==
-  ::
-  ==
+  ~|(bad-poke/mak !!)
 ::
 ++  peek
   |=  poe=(pole @ta)
@@ -107,18 +92,7 @@
 ++  arvo
   |=  [wir=(pole @ta) sin=sign-arvo]
   ^+  cor
-  ?+  wir  cor
-  ::
-      [%file-update ~]
-    ?.  ?=([%clay %writ *] sin)  cor
-    :: ~&  'updating observatory ui'
-    %-  emil
-    :~  set-js-cache
-        set-css-cache
-        watch-ui-files
-    ==
-  ::
-  ==
+  cor
 ::
 ++  agent
   |=  [wir=wire sin=sign:agent:gall]
@@ -197,83 +171,9 @@
   ::
   --
 ::
-++  web-page
-  ^-  manx
-  =/  title
-    ^-  tape
-    %+  fall
-        (mole |.((trip (de:ship:me our.bowl))))
-        (cite:title our.bowl)
-  ;html(our +:(scow %p our.bowl))
-    ;head
-      ;meta(charset "utf-8");
-      ;meta(name "viewport", content "width=device-width, initial-scale=1");
-      ;title: {title}
-      ;link(href "observatory.css", rel "stylesheet");
-    ==
-    ;body
-      ;script(src "observatory.js");
-    ==
-  ==
-::
-++  bek  /[(scot %p p.byk.bowl)]/[q.byk.bowl]/[(scot %da now.bowl)]
-::
-++  set-css-cache
-  ^-  card
-  =;  css  [%pass /set-response/css %arvo %e %set-response '/observatory.css' ~ css]
-  ^-  cache-entry:eyre
-  :-  &
-  :-  %payload
-  :-  [200 ['Content-Type' 'text/css'] ~]
-  :-  ~
-  %-  as-octs:mimes:html
-  .^  @t
-      %cx
-      (weld bek /fil/observatory/css)
-  ==
-::
-++  set-js-cache
-  ^-  card
-  =;  js   [%pass /set-response/js %arvo %e %set-response '/observatory.js' ~ js]
-  ^-  cache-entry:eyre
-  :-  &
-  :-  %payload
-  :-  [200 ['Content-Type' 'application/javascript'] ~]
-  :-  ~
-  %-  as-octs:mimes:html
-  .^  @t
-      %cx
-      (weld bek /fil/observatory/js)
-  ==
-::
-++  watch-ui-files
-  ^-  card
-  [%pass /file-update %arvo %c %warp our.bowl q.byk.bowl [~ %next %z da+now.bowl /fil/observatory]]
-::
-++  make-direct-http-cards
-  |=  [rid=@ta hed=response-header.simple-payload:http dat=(unit octs)]
-  ^-  (list card)
-  :~  [%give %fact ~[/http-response/[rid]] [%http-response-header !>(hed)]]
-      [%give %fact ~[/http-response/[rid]] [%http-response-data !>(dat)]]
-      [%give %kick ~[/http-response/[rid]] ~]
-  ==
-::
-++  bind-eyre-url
-  |=  url=path
-  ^-  card
-  :*  %pass  /bind-eyre-url  %arvo  %e  %connect  [~ url]  dap.bowl
-  ==
-::
-  ::
-::
 ++  init
   ^+  cor
-  %-  emil
-  :~  (bind-eyre-url /observatory)
-      set-js-cache
-      set-css-cache
-      watch-ui-files
-  ==
+  cor
 ::
 ++  save
   ^-  vase

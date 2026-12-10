@@ -1,9 +1,9 @@
 :~
-  title+'%observatory'
+  title+'Utilities'
   info+''
   color+0x27.5dff
   website+'https://groundwire.io'
   version+[0 0 1]
   license+'MIT'
-  site+/observatory
+  site+/utilities/$
 ==

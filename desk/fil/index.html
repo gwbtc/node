@@ -1,18 +1,28 @@
 <html>
   <head>
     <meta charset="utf-8">
+    <title>Observatory</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="/utilities/style.css">
-    <link rel="stylesheet" href="/utilities/explorer/explorer.css">
-    <script type="module" src="/utilities/explorer/explorer.js"></script>
+    <link rel="stylesheet" href="/utilities/observatory.css">
+    <script type="module" src="/utilities/observatory.js"></script>
   </head>
   <body>
-    <nav class="topbar">
-        <div><a href="?tab=network">Network</a></div>
-        <div><a href="?tab=my-node">My Node</a></div>
-    </nav>
+    <header class="topbar">
+      <h1 class="comet-identity-panel__name" aria-label="Your comet">
+        <svg class="comet-identity-panel__logo" viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+          <path d="M5 0v5.6m-5 0h10m-8.35 2h6.7m-5 2h3.3" fill="none" stroke="currentColor" stroke-width="0.8"/>
+        </svg>
+        <span id="observatory-name">Loading identity…</span>
+      </h1>
+      <nav class="topbar__tabs" aria-label="Main pages">
+        <a id="network-page-tab-urbit" href="?tab=urbit" aria-controls="network-page-urbit">Urbit Network</a>
+        <a id="network-page-tab-bitcoin" href="?tab=bitcoin" aria-controls="network-page-bitcoin">Bitcoin Network</a>
+        <a href="?tab=my-node">My Node</a>
+      </nav>
+    </header>
     <main>
-      <section data-view="explorer"><div id="explorer-root"></div></section>
+      <section data-view="observatory"><div id="observatory-root"></div></section>
       <section data-view="my-node">
         <div id="my-node-root"></div>
         <nav class="mn-subnav">
@@ -39,36 +49,40 @@
         const LINKS = '.topbar a[href^="?tab="], .mn-subnav a[href^="?tab="]';
         const panels = Array.from(document.querySelectorAll('.mn-panel[data-panel]'), (p) => p.dataset.panel);
         let lastPanel = panels[0];
+        let lastNetwork = 'urbit';
 
-        // a ?tab= value -> { view, panel }; anything unknown is the network view
+        // Keep the selected My Node panel and network page when switching views.
         function parse(tab) {
-          if (tab === 'my-node') return { view: 'my-node', panel: lastPanel };
-          if (panels.includes(tab)) return { view: 'my-node', panel: tab };
-          return { view: 'explorer', panel: lastPanel };
+          if (tab === 'my-node') return { view: 'my-node', panel: lastPanel, network: lastNetwork };
+          if (panels.includes(tab)) return { view: 'my-node', panel: tab, network: lastNetwork };
+          return { view: 'observatory', panel: lastPanel,
+            network: ['urbit', 'bitcoin'].includes(tab) ? tab : lastNetwork };
         }
 
         const tabIn = (href) => new URL(href, location.href).searchParams.get('tab') || '';
-        const addressOf = (route) => `?tab=${route.view === 'my-node' ? route.panel : 'network'}`;
+        const addressOf = (route) => `?tab=${route.view === 'my-node' ? route.panel : route.network}`;
 
         function apply(route) {
+          window.dispatchEvent(new Event('observatory:before-navigation'));
           const wasHidden = body.dataset.activeView === 'my-node';
           body.dataset.activeView = route.view;
           body.dataset.activePanel = route.panel;
+          body.dataset.activeNetwork = route.network;
           if (route.view === 'my-node') lastPanel = route.panel;
+          else lastNetwork = route.network;
 
           for (const a of document.querySelectorAll(LINKS)) {
             const tab = tabIn(a.getAttribute('href'));
             const active = a.closest('.topbar')
-              ? tab === (route.view === 'my-node' ? 'my-node' : 'network')
+              ? tab === (route.view === 'my-node' ? 'my-node' : route.network)
               : tab === route.panel;
             if (active) a.setAttribute('aria-current', 'page');
             else a.removeAttribute('aria-current');
           }
 
-          // the explorer marks the block headers on screen as seen (the rest are
-          // highlighted as new) on resize; while hidden it can't see any, so let
-          // it check again when it is back
-          if (route.view === 'explorer' && wasHidden) window.dispatchEvent(new Event('resize'));
+          window.dispatchEvent(new CustomEvent('observatory:navigate', { detail: route }));
+          // Re-measure visible network content after returning from My Node.
+          if (route.view === 'observatory' && wasHidden) window.dispatchEvent(new Event('resize'));
         }
 
         document.addEventListener('click', (e) => {

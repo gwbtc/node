@@ -1,29 +1,5 @@
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
-========
 @import url('https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@200&display=swap');
 
-:root {
-  --observatory-bg: #080a0e;
-  --observatory-surface: #0e1117;
-  --observatory-raised: #141922;
-  --observatory-input: #0a0d12;
-  --observatory-selected: #202a37;
-  --observatory-border: #28313d;
-  --observatory-text: #dce2eb;
-  --observatory-secondary: #a0acbc;
-  --observatory-muted: #8290a3;
-  --observatory-accent: #a3bad4;
-  --observatory-mono: "Space Mono", "JetBrains Mono", "Cascadia Code",
-    "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
-  color-scheme: dark;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
-  color: var(--observatory-text);
-  background: var(--observatory-bg);
-  font-synthesis: none;
-}
-
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 * {
   box-sizing: border-box;
   border-radius: 0;
@@ -33,11 +9,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-bg);
-========
-  background: var(--observatory-bg);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 p,
@@ -67,22 +39,14 @@ dd {
   flex: none;
   overflow: hidden;
   border: 1px solid #303338;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-input);
-========
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .status-module__item {
   display: inline-flex;
   align-items: center;
   padding: 8px 12px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-secondary);
-========
-  color: var(--observatory-secondary);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.8rem;
   white-space: nowrap;
 }
@@ -118,13 +82,8 @@ dd {
 
 .panel {
   overflow: hidden;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   background: var(--ui-surface);
-========
-  border: 1px solid var(--observatory-border);
-  background: var(--observatory-surface);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .panel + .panel {
@@ -133,23 +92,11 @@ dd {
 
 .panel__header {
   padding: 20px 22px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-bottom: 1px solid var(--ui-border);
-========
-  border-bottom: 1px solid var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .block-header-panel .panel__header {
   gap: 12px;
-}
-
-.comet-identity-panel {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  padding: 12px 22px;
 }
 
 .comet-identity-panel__name {
@@ -175,42 +122,12 @@ dd {
   min-width: 0;
 }
 
-.network-page-tabs {
-  display: flex;
-  flex: none;
-  gap: 12px;
-}
-
-.network-page-tab {
-  padding: 8px 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--observatory-secondary);
-  font: inherit;
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-
-.network-page-tab[aria-selected="true"] {
-  border-bottom-color: #70c5a7;
-  color: #70c5a7;
-}
-
-.network-page-tab:hover {
-  color: var(--observatory-text);
-}
-
-.network-page {
-  margin-top: 20px;
-}
-
 .comet-graph-panel__status {
   display: grid;
   place-items: center;
   padding: 24px 22px;
   text-align: center;
-  color: var(--observatory-secondary);
+  color: var(--ui-secondary);
   font-size: 0.85rem;
 }
 
@@ -255,11 +172,11 @@ dd {
   height: 36px;
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid var(--observatory-border);
+  border: 1px solid var(--ui-border);
   outline: none;
-  background: var(--observatory-surface);
-  color: var(--observatory-text);
-  font: 0.8rem var(--observatory-mono);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: 0.8rem var(--ui-mono);
 }
 
 .comet-search__input::-webkit-search-cancel-button {
@@ -268,7 +185,7 @@ dd {
 
 .comet-search__input:focus,
 .comet-search__input[aria-invalid="true"] {
-  border-color: var(--observatory-accent);
+  border-color: var(--ui-accent);
 }
 
 .comet-search__suggestions,
@@ -281,8 +198,8 @@ dd {
   max-width: calc(100vw - 56px);
   margin: 0;
   padding: 4px;
-  border: 1px solid var(--observatory-border);
-  background: var(--observatory-surface);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
   box-shadow: 0 8px 24px #0006;
 }
 
@@ -300,8 +217,8 @@ dd {
   padding: 10px;
   border: 0;
   background: transparent;
-  color: var(--observatory-text);
-  font: 0.8rem/1.5 var(--observatory-mono);
+  color: var(--ui-text);
+  font: 0.8rem/1.5 var(--ui-mono);
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -309,11 +226,11 @@ dd {
 
 .comet-search__option[aria-selected="true"],
 .comet-search__option:hover {
-  background: var(--observatory-selected);
+  background: var(--ui-selected);
 }
 
 .comet-search__match {
-  color: #70c5a7;
+  color: var(--ui-ok);
   background: rgba(112, 197, 167, 0.18);
 }
 
@@ -359,7 +276,7 @@ dd {
 }
 
 .comet-graph-pan:active {
-  color: #70c5a7;
+  color: var(--ui-ok);
 }
 
 .comet-graph-panel__button {
@@ -368,15 +285,15 @@ dd {
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 1px solid var(--observatory-border);
-  background: var(--observatory-surface);
-  color: var(--observatory-text);
-  font: 1.25rem/1 var(--observatory-mono);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: 1.25rem/1 var(--ui-mono);
   cursor: pointer;
 }
 
 .comet-graph-panel__button:hover {
-  background: var(--observatory-raised);
+  background: var(--ui-raised);
 }
 
 .comet-graph-panel__button:disabled {
@@ -394,7 +311,7 @@ dd {
 
 .comet-refresh-icon--success,
 .comet-name-icon--pulse {
-  color: #70c5a7;
+  color: var(--ui-ok);
   animation: comet-refresh-pulse 320ms ease-out;
 }
 
@@ -421,8 +338,8 @@ dd {
 }
 
 .comet-details-panel__name {
-  color: #70c5a7;
-  font: 0.85rem/1.5 var(--observatory-mono);
+  color: var(--ui-ok);
+  font: 0.85rem/1.5 var(--ui-mono);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -456,16 +373,16 @@ dd {
 
 .comet-peer__status {
   margin-top: 20px;
-  color: var(--observatory-secondary);
+  color: var(--ui-secondary);
   font-size: 0.85rem;
 }
 
 .comet-peer__retry {
   margin-top: 12px;
   padding: 6px 10px;
-  border: 1px solid var(--observatory-border);
+  border: 1px solid var(--ui-border);
   background: transparent;
-  color: var(--observatory-accent);
+  color: var(--ui-accent);
   cursor: pointer;
 }
 
@@ -482,7 +399,7 @@ dd {
   overscroll-behavior: contain;
   touch-action: manipulation;
   cursor: grab;
-  background-image: radial-gradient(var(--observatory-border) 1px, transparent 1px);
+  background-image: radial-gradient(var(--ui-border) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
@@ -510,13 +427,13 @@ dd {
 
 .comet-network__edge {
   fill: none;
-  stroke: var(--observatory-border);
+  stroke: var(--ui-border);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
 
 .comet-network__edge--selected {
-  stroke: #70c5a7;
+  stroke: var(--ui-ok);
 }
 
 .comet-network__edge--own {
@@ -531,7 +448,7 @@ dd {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--observatory-secondary);
+  color: var(--ui-secondary);
   transform: translate(-50%, -30px);
   cursor: pointer;
 }
@@ -544,9 +461,9 @@ dd {
   width: var(--comet-circle-size);
   height: var(--comet-circle-size);
   transform: translate(-50%, -50%);
-  border: 2px solid var(--observatory-accent);
+  border: 2px solid var(--ui-accent);
   border-radius: 50%;
-  background: var(--observatory-surface);
+  background: var(--ui-surface);
 }
 
 .comet-network__node--hub {
@@ -565,12 +482,12 @@ dd {
   display: inline-block;
   white-space: nowrap;
   padding: 2px 4px;
-  background: var(--observatory-surface);
-  font: 0.85rem/1.5 var(--observatory-mono);
+  background: var(--ui-surface);
+  font: 0.85rem/1.5 var(--ui-mono);
 }
 
 .comet-network__node--selected {
-  color: #70c5a7;
+  color: var(--ui-ok);
   font-weight: 700;
 }
 
@@ -579,8 +496,8 @@ dd {
 }
 
 .comet-network__node--selected .comet-network__circle {
-  border-color: #70c5a7;
-  background: #70c5a7;
+  border-color: var(--ui-ok);
+  background: var(--ui-ok);
 }
 
 .comet-network__node:not(.comet-network__node--own):hover .comet-network__circle {
@@ -641,17 +558,10 @@ dd {
 .block-search {
   width: 100%;
   padding: 9px 12px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   outline: none;
   color: var(--ui-text);
   background: var(--ui-input);
-========
-  border: 1px solid var(--observatory-border);
-  outline: none;
-  color: var(--observatory-text);
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-family: inherit;
   font-size: inherit;
   font-style: inherit;
@@ -663,19 +573,11 @@ dd {
 }
 
 .block-search:focus {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-color: var(--ui-accent);
 }
 
 .block-search[aria-invalid="true"] {
   border-color: var(--ui-accent);
-========
-  border-color: var(--observatory-accent);
-}
-
-.block-search[aria-invalid="true"] {
-  border-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .block-search:disabled {
@@ -686,11 +588,7 @@ dd {
 .block-search-error {
   display: block;
   margin-top: 5px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
-========
-  color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.7rem;
 }
 
@@ -722,19 +620,11 @@ dd {
   gap: 8px;
   height: 34px;
   padding: 0 10px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-accent);
   color: var(--ui-accent);
   background: var(--ui-raised);
   cursor: pointer;
   font-family: var(--ui-mono);
-========
-  border: 1px solid var(--observatory-accent);
-  color: var(--observatory-accent);
-  background: var(--observatory-raised);
-  cursor: pointer;
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.75rem;
 }
 
@@ -745,13 +635,8 @@ dd {
 .block-header-tip-button:hover,
 .block-header-tip-button:focus-visible {
   outline: none;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-surface);
   background: var(--ui-accent);
-========
-  color: var(--observatory-surface);
-  background: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .block-header-tip-button[hidden] {
@@ -766,15 +651,9 @@ dd {
   aspect-ratio: 1;
   grid-template-rows: auto 1fr auto;
   padding: 18px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   border-top: 2px solid #465b73;
   background: var(--ui-surface);
-========
-  border: 1px solid var(--observatory-border);
-  border-top: 2px solid #465b73;
-  background: var(--observatory-surface);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   cursor: pointer;
   transition: border-color 140ms ease;
 }
@@ -784,7 +663,7 @@ dd {
   position: absolute;
   inset: -1px;
   z-index: 1;
-  border: 1px solid #70c5a7;
+  border: 1px solid var(--ui-ok);
   opacity: 0;
   pointer-events: none;
   transition: opacity 1.8s ease;
@@ -802,27 +681,13 @@ dd {
 }
 
 .block-header-card--selected {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-color: var(--ui-accent);
   background: var(--ui-selected);
 }
 
-.block-header-card--new::before {
-  opacity: 0.28;
-  transition: none;
-========
-  border-color: var(--observatory-accent);
-  background: var(--observatory-selected);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
-}
-
 .block-header-card--selected:hover,
 .block-header-card--selected:focus-visible {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-color: var(--ui-accent);
-========
-  border-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .block-header-card:not(:last-child)::after {
@@ -838,23 +703,14 @@ dd {
 
 .block-header-card__meta {
   margin: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.72rem;
 }
 
 .block-header-card__height {
   margin: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.75rem;
   font-weight: 400;
 }
@@ -862,13 +718,8 @@ dd {
 .block-header-card__hash {
   align-self: center;
   margin: 14px 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-text);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.84rem;
   font-variant-ligatures: none;
   letter-spacing: 0.04em;
@@ -888,11 +739,7 @@ dd {
 
 .block-header-card__bytes .block-header-card__filter-header {
   margin-top: 8px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   white-space: nowrap;
   overflow-wrap: normal;
   word-break: normal;
@@ -916,21 +763,13 @@ dd {
 }
 
 .block-header-card--placeholder {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-top-color: var(--ui-border);
-========
-  border-top-color: var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   cursor: default;
 }
 
 .skeleton {
   height: 11px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-raised);
-========
-  background: var(--observatory-raised);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   animation: skeleton-pulse 1.6s ease-in-out infinite;
 }
 
@@ -961,21 +800,13 @@ dd {
   align-items: center;
   gap: 12px;
   padding: 12px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-bottom: 1px solid var(--ui-border);
-========
-  border-bottom: 1px solid var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .config-panel {
   min-height: 330px;
   padding: 20px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-secondary);
-========
-  color: var(--observatory-secondary);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .config-panel__fields {
@@ -993,15 +824,9 @@ dd {
   width: 100%;
   min-width: 0;
   padding: 6px 8px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-text);
   background: var(--ui-input);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-text);
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font: inherit;
 }
 
@@ -1010,22 +835,13 @@ dd {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
   padding: 12px 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-bottom: 1px solid var(--ui-border);
   font: 0.75rem/1.5 var(--ui-mono);
-========
-  border-bottom: 1px solid var(--observatory-border);
-  font: 0.75rem/1.5 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   overflow-wrap: anywhere;
 }
 
 .config-panel__field dd {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
-========
-  color: var(--observatory-text);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .observatory-data-panel__block-tabs {
@@ -1051,44 +867,26 @@ dd {
 .block-data-tab__close {
   padding: 3px 5px;
   border: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   background: transparent;
   font: 1rem/1 var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  background: transparent;
-  font: 1rem/1 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   cursor: pointer;
 }
 
 .block-data-tab--selected {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-selected);
-========
-  background: var(--observatory-selected);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .block-data-tab--selected .peers-panel__tab,
 .block-data-tab--selected .block-data-tab__close {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
-========
-  color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   background: transparent;
 }
 
 .block-data-tab__close:hover,
 .block-data-tab__close:focus-visible {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
   background: var(--ui-selected);
-========
-  color: var(--observatory-accent);
-  background: var(--observatory-selected);
 }
 
 .mempool-panel {
@@ -1098,8 +896,8 @@ dd {
   min-height: 330px;
   place-items: center;
   padding: 24px;
-  color: var(--observatory-muted);
-  background: var(--observatory-surface);
+  color: var(--ui-muted);
+  background: var(--ui-surface);
   font-size: 0.85rem;
   text-align: center;
 }
@@ -1128,20 +926,20 @@ dd {
   justify-items: stretch;
   grid-template-columns: 78px minmax(0, 1fr);
   padding: 12px 12px 12px 6px;
-  font: 0.65rem/1.4 var(--observatory-mono);
+  font: 0.65rem/1.4 var(--ui-mono);
 }
 
 .mempool-panel__count {
   grid-column: 1 / -1;
   padding: 0 0 8px;
   text-align: right;
-  color: var(--observatory-secondary);
+  color: var(--ui-secondary);
   font-size: 0.75rem;
 }
 
 .mempool-panel__weight-axis {
   position: relative;
-  border-right: 1px solid var(--observatory-border);
+  border-right: 1px solid var(--ui-border);
 }
 
 .mempool-panel__weight-axis span {
@@ -1156,7 +954,7 @@ dd {
   width: auto;
   justify-self: stretch;
   overflow-x: auto;
-  scrollbar-color: #3c3f44 transparent;
+  scrollbar-color: var(--ui-scrollbar) transparent;
 }
 
 .mempool-panel__plot {
@@ -1167,7 +965,7 @@ dd {
 
 .mempool-panel__svg {
   display: block;
-  background: var(--observatory-surface);
+  background: var(--ui-surface);
 }
 
 .mempool-panel__arrival-overlay {
@@ -1246,33 +1044,24 @@ dd {
 }
 
 .mempool-panel__svg-time-axis line {
-  stroke: var(--observatory-border);
+  stroke: var(--ui-border);
   stroke-width: 1;
 }
 
 .mempool-panel__svg-time-axis text {
-  fill: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
+  fill: var(--ui-muted);
 }
 
 .peers-panel {
   min-width: 0;
   min-height: 330px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-surface);
-========
-  background: var(--observatory-surface);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peers-panel__header {
   gap: 12px;
   padding: 12px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-bottom-color: var(--ui-border);
-========
-  border-bottom-color: var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-connect-form {
@@ -1289,27 +1078,16 @@ dd {
   flex-basis: 100%;
   color: var(--ui-alert);
   text-align: right;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   font: 0.68rem/1.4 var(--ui-mono);
-========
-  font: 0.68rem/1.4 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-connect-form input {
   min-width: 0;
   padding: 6px 8px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-text);
   background: var(--ui-input);
   font: 0.72rem/1.4 var(--ui-mono);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-text);
-  background: var(--observatory-input);
-  font: 0.72rem/1.4 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-connect-form__address {
@@ -1325,28 +1103,17 @@ dd {
   min-width: 0;
   gap: 3px;
   padding: 3px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   background: var(--ui-input);
-========
-  border: 1px solid var(--observatory-border);
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peers-panel__tab {
   min-width: 0;
   padding: 9px 12px;
   border: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   background: transparent;
   font: 650 0.74rem/1.2 var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  background: transparent;
-  font: 650 0.74rem/1.2 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1358,7 +1125,6 @@ dd {
 }
 
 .peers-panel__tab--selected {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
   background: var(--ui-selected);
 }
@@ -1366,15 +1132,6 @@ dd {
 .peers-panel__count {
   color: var(--ui-secondary);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-accent);
-  background: var(--observatory-selected);
-}
-
-.peers-panel__count {
-  color: var(--observatory-secondary);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.72rem;
 }
 
@@ -1389,11 +1146,7 @@ dd {
 .peers-panel__pagination {
   margin: 0;
   padding: 12px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-top: 1px solid var(--ui-border);
-========
-  border-top: 1px solid var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peers-panel__list.peers-panel__list--rows {
@@ -1410,23 +1163,14 @@ dd {
   gap: 28px;
   min-width: 760px;
   padding: 12px 4px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-secondary);
   font: 0.72rem/1.4 var(--ui-mono);
-========
-  color: var(--observatory-secondary);
-  font: 0.72rem/1.4 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   white-space: nowrap;
 }
 
 .address-row + .address-row,
 .blacklist-row + .blacklist-row {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-top: 1px solid var(--ui-border);
-========
-  border-top: 1px solid var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .blacklist-row {
@@ -1449,22 +1193,14 @@ dd {
 .blacklist-row__type {
   flex: 0 0 7ch;
   margin-right: -16px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .address-row__value,
 .blacklist-row__value {
   flex: 0 1 32ch;
   min-width: 12ch;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
-========
-  color: var(--observatory-text);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .address-row__source {
@@ -1505,17 +1241,10 @@ dd {
 
 .address-row__ban-button {
   padding: 5px 8px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-alert-border);
   color: var(--ui-alert);
   background: var(--ui-alert-bg);
   font: 600 0.65rem/1 var(--ui-mono);
-========
-  border: 1px solid #79505c;
-  color: #c79a9f;
-  background: #241a20;
-  font: 600 0.65rem/1 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   cursor: pointer;
 }
 
@@ -1578,11 +1307,7 @@ dd {
 .blacklist-row__reason {
   min-width: 12ch;
   flex: 0 1 auto;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
-========
-  color: var(--observatory-text);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .blacklist-row__when {
@@ -1606,13 +1331,8 @@ dd {
 .peer-card {
   min-width: 0;
   padding: 13px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   background: var(--ui-raised);
-========
-  border: 1px solid var(--observatory-border);
-  background: var(--observatory-raised);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   transition: border-color 140ms ease, opacity 140ms ease;
 }
 
@@ -1645,13 +1365,8 @@ dd {
 }
 
 .peer-card__network-id {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.63rem;
   letter-spacing: 0.05em;
 }
@@ -1659,13 +1374,8 @@ dd {
 .peer-card__endpoint {
   min-width: 0;
   overflow-wrap: anywhere;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-text);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.74rem;
   line-height: 1.45;
 }
@@ -1674,15 +1384,9 @@ dd {
   flex: none;
   margin-left: auto;
   padding: 3px 6px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-secondary);
   background: var(--ui-input);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-secondary);
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
@@ -1691,13 +1395,8 @@ dd {
 .peer-card__settings:hover,
 .peer-card__settings:focus-visible,
 .peer-card__settings[aria-pressed="true"] {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
   border-color: var(--ui-accent);
-========
-  color: var(--observatory-accent);
-  border-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-card__settings-actions {
@@ -1737,13 +1436,8 @@ dd {
 
 .peer-ban-form__checkbox,
 .peer-ban-form__field {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-secondary);
   font: 0.68rem/1.4 var(--ui-mono);
-========
-  color: var(--observatory-secondary);
-  font: 0.68rem/1.4 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-ban-form__checkbox {
@@ -1754,11 +1448,7 @@ dd {
 }
 
 .peer-ban-form__checkbox input {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   accent-color: var(--ui-accent);
-========
-  accent-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-ban-form__field {
@@ -1770,15 +1460,9 @@ dd {
   width: 100%;
   min-width: 0;
   padding: 5px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-text);
   background: var(--ui-input);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-text);
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font: inherit;
 }
 
@@ -1787,13 +1471,8 @@ dd {
 }
 
 .peer-ban-form__error {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-alert);
   font: 0.68rem/1.4 var(--ui-mono);
-========
-  color: #c79a9f;
-  font: 0.68rem/1.4 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   white-space: normal;
 }
 
@@ -1804,30 +1483,18 @@ dd {
   align-items: center;
   justify-content: center;
   padding: 4px 7px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-button-border);
   color: var(--ui-accent);
   background: var(--ui-raised);
   font: 600 0.58rem/1 var(--ui-mono);
-========
-  border: 1px solid #465364;
-  color: var(--observatory-accent);
-  background: var(--observatory-raised);
-  font: 600 0.58rem/1 var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .peer-card__disconnect:hover:not(:disabled),
 .peer-card__disconnect:focus-visible {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-color: var(--ui-accent);
   background: var(--ui-selected);
-========
-  border-color: var(--observatory-accent);
-  background: var(--observatory-selected);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-card__disconnect:disabled {
@@ -1838,13 +1505,8 @@ dd {
 .peer-card__disconnect-spinner {
   width: 10px;
   height: 10px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 2px solid var(--ui-border);
   border-top-color: var(--ui-accent);
-========
-  border: 2px solid var(--observatory-border);
-  border-top-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   animation: loading-spin 800ms linear infinite;
 }
 
@@ -1863,21 +1525,13 @@ dd {
 }
 
 .peer-card__field dt {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .peer-card__field dd {
   overflow-wrap: anywhere;
   color: #bbbec3;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   font-family: var(--ui-mono);
-========
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   text-align: right;
 }
 
@@ -1890,15 +1544,9 @@ dd {
 
 .peer-card__service {
   padding: 3px 5px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: #9fa2a7;
   background: var(--ui-raised);
-========
-  border: 1px solid var(--observatory-border);
-  color: #9fa2a7;
-  background: var(--observatory-raised);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.59rem;
   line-height: 1.2;
 }
@@ -1929,13 +1577,8 @@ dd {
 
 .network-entry-card__connected-label {
   flex: none;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.56rem;
   text-transform: uppercase;
 }
@@ -1943,26 +1586,16 @@ dd {
 .network-entry-card__badge {
   flex: none;
   padding: 3px 5px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-muted);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.56rem;
   line-height: 1;
 }
 
 .network-entry-card__badge--priority {
   border-color: #52677f;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
-========
-  color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .network-entry-card__badge--known {
@@ -1977,13 +1610,8 @@ dd {
 .network-entry-card__reason {
   margin-top: 12px;
   overflow-wrap: anywhere;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-alert);
   font-family: var(--ui-mono);
-========
-  color: #c79a9f;
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.66rem;
   line-height: 1.4;
 }
@@ -2027,13 +1655,8 @@ dd {
   margin-bottom: 15px;
   place-items: center;
   border: 1px solid #303338;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
   background: var(--ui-selected);
-========
-  color: var(--observatory-accent);
-  background: var(--observatory-selected);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 1.45rem;
 }
 
@@ -2044,11 +1667,7 @@ dd {
 .block-data-empty__copy {
   max-width: 340px;
   margin-top: 7px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.85rem;
   line-height: 1.5;
 }
@@ -2060,22 +1679,14 @@ dd {
 }
 
 .block-data-panel__title {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
-========
-  color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 1.15rem;
   font-weight: 750;
 }
 
 .block-data-panel__hash,
 .block-data-panel__height {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   font-family: var(--ui-mono);
-========
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.78rem;
 }
 
@@ -2088,11 +1699,7 @@ dd {
 
 .block-data-panel__hash {
   min-width: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
-========
-  color: var(--observatory-text);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   overflow-wrap: anywhere;
   user-select: all;
   white-space: normal;
@@ -2102,25 +1709,16 @@ dd {
   flex: none;
   width: calc(6ch + 16px);
   padding: 4px 7px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-secondary);
   background: var(--ui-input);
   cursor: pointer;
   font-family: var(--ui-mono);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-secondary);
-  background: var(--observatory-input);
-  cursor: pointer;
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.68rem;
 }
 
 .block-data-panel__copy:hover,
 .block-data-panel__copy:focus-visible {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-color: var(--ui-accent);
   outline: none;
   color: var(--ui-accent);
@@ -2128,21 +1726,11 @@ dd {
 
 .block-data-panel__height {
   color: var(--ui-secondary);
-========
-  border-color: var(--observatory-accent);
-  outline: none;
-  color: var(--observatory-accent);
-}
-
-.block-data-panel__height {
-  color: var(--observatory-secondary);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   white-space: nowrap;
 }
 
 .block-details__section {
   padding: 16px 22px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-surface);
 }
 
@@ -2156,21 +1744,6 @@ dd {
 
 .block-details__title {
   color: var(--ui-accent);
-========
-  background: var(--observatory-surface);
-}
-
-.block-details__section + .block-details__section {
-  border-top: 1px solid var(--observatory-border);
-}
-
-.block-details__section--chain {
-  background: var(--observatory-surface);
-}
-
-.block-details__title {
-  color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.7rem;
   font-weight: 750;
   letter-spacing: 0.1em;
@@ -2191,30 +1764,17 @@ dd {
   gap: 20px;
   align-items: baseline;
   padding: 7px 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-top: 1px solid var(--ui-border);
 }
 
 .block-detail-field__label {
   color: var(--ui-muted);
-========
-  border-top: 1px solid var(--observatory-border);
-}
-
-.block-detail-field__label {
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.74rem;
 }
 
 .block-detail-field__value {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-text);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.8rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -2227,11 +1787,7 @@ dd {
   justify-content: center;
   gap: 12px;
   min-height: 92px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-secondary);
-========
-  color: var(--observatory-secondary);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.82rem;
 }
 
@@ -2239,13 +1795,8 @@ dd {
   display: grid;
   grid-template-columns: repeat(4, calc(1ch + 0.04em));
   grid-template-rows: 1.28em;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.84rem;
   font-variant-ligatures: none;
   letter-spacing: 0.04em;
@@ -2255,11 +1806,7 @@ dd {
 .block-data-loading__dot {
   display: grid;
   place-items: center;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   opacity: 0.25;
   animation: block-loading-scan 0.6s linear infinite;
 }
@@ -2270,11 +1817,7 @@ dd {
 }
 
 .block-transactions {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-top: 1px solid var(--ui-border);
-========
-  border-top: 1px solid var(--observatory-border);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   padding: 22px;
 }
 
@@ -2286,11 +1829,7 @@ dd {
 }
 
 .block-transactions__title {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
-========
-  color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.7rem;
   font-weight: 750;
   letter-spacing: 0.1em;
@@ -2301,11 +1840,7 @@ dd {
 .transaction-card__counts,
 .transaction-card__meta,
 .transaction-io__index {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
-========
-  color: var(--observatory-muted);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.75rem;
 }
 
@@ -2327,29 +1862,17 @@ dd {
   width: 34px;
   height: 30px;
   place-items: center;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border: 1px solid var(--ui-border);
   color: var(--ui-accent);
   background: var(--ui-input);
   cursor: pointer;
   font-family: var(--ui-mono);
-========
-  border: 1px solid var(--observatory-border);
-  color: var(--observatory-accent);
-  background: var(--observatory-input);
-  cursor: pointer;
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 1rem;
 }
 
 .transaction-pagination__button:hover:not(:disabled),
 .transaction-pagination__button:focus-visible {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   border-color: var(--ui-accent);
-========
-  border-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   outline: none;
 }
 
@@ -2361,13 +1884,8 @@ dd {
 
 .transaction-pagination__status {
   min-width: 64px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-muted);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.75rem;
   text-align: center;
 }
@@ -2375,19 +1893,11 @@ dd {
 .transaction-card {
   overflow: hidden;
   border: 1px solid #2f3237;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-input);
 }
 
 .transaction-card[open] {
   border-color: var(--ui-accent);
-========
-  background: var(--observatory-input);
-}
-
-.transaction-card[open] {
-  border-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .transaction-card__summary {
@@ -2405,15 +1915,9 @@ dd {
 }
 
 .transaction-card__summary::after {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-accent);
   content: "+";
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-accent);
-  content: "+";
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .transaction-card[open] > .transaction-card__summary::after {
@@ -2422,11 +1926,7 @@ dd {
 
 .transaction-card__title {
   margin-right: auto;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   font-family: var(--ui-mono);
-========
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.82rem;
 }
 
@@ -2437,11 +1937,7 @@ dd {
 
 .transaction-card__meta {
   margin: 0;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   font-family: var(--ui-mono);
-========
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .transaction-io__title {
@@ -2465,22 +1961,13 @@ dd {
   gap: 4px;
   min-width: 0;
   padding: 10px;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   background: var(--ui-input);
-========
-  background: var(--observatory-input);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 .transaction-io__value {
   overflow-wrap: anywhere;
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   color: var(--ui-text);
   font-family: var(--ui-mono);
-========
-  color: var(--observatory-text);
-  font-family: var(--observatory-mono);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   font-size: 0.72rem;
   line-height: 1.45;
 }
@@ -2812,20 +2299,12 @@ input:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
 .block-header-card:focus-visible {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   outline: 1px solid var(--ui-accent);
-========
-  outline: 1px solid var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
   outline-offset: 3px;
 }
 
 input[type="checkbox"] {
-<<<<<<<< HEAD:desk/fil/explorer/explorer.css
   accent-color: var(--ui-accent);
-========
-  accent-color: var(--observatory-accent);
->>>>>>>> rjg/mempool:desk/fil/observatory.css
 }
 
 @media (prefers-reduced-motion: reduce) {

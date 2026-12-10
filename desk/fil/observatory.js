@@ -32,6 +32,7 @@ let cometZoomAnimations = [];
 
 const observatoryState = {
   networkPage: 'urbit',
+  activeView: 'observatory',
   cometGraphScroll: null,
   bitcoinHeaderScrollAnchor: null,
   bitcoinHeaderAtStart: true,
@@ -129,12 +130,15 @@ const searchHeaderPlaceholders = Array.from(
 );
 
 addEventListener('DOMContentLoaded', async () => {
-  our = document.documentElement.getAttribute('our');
+  observatoryState.activeView = document.body.dataset.activeView ?? 'observatory';
+  observatoryState.networkPage = document.body.dataset.activeNetwork ?? 'urbit';
+  our = document.documentElement.getAttribute('our')
+    || (await (await fetch('/~/name')).text()).trim().replace(/^~/, '');
   renderObservatory();
   scryComets();
   scryObservatoryOur();
   setInterval(() => {
-    if (observatoryState.networkPage === 'bitcoin' && observatoryState.selectedTab.type === 'mempool' &&
+    if (isNetworkPageVisible('bitcoin') && observatoryState.selectedTab.type === 'mempool' &&
         observatoryState.mempoolIsActive === true) scheduleNetworkPanelRender(['mempool']);
   }, 60000);
   const hasValidNetwork = await scryNetwork();
@@ -422,7 +426,7 @@ function clearMempoolDeparture(wtxid) {
 
 function animateMempoolDeletion(wtxid, entry, reason) {
   if (!entry || !['evicted', 'confirmed'].includes(reason) ||
-      observatoryState.networkPage !== 'bitcoin' || observatoryState.selectedTab.type !== 'mempool' ||
+      !isNetworkPageVisible('bitcoin') || observatoryState.selectedTab.type !== 'mempool' ||
       observatoryState.mempoolIsActive !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const range = mempoolSpectrogramRange(observatoryState);
   if (Number(entry.time) < range.start || Number(entry.time) > range.end) return;
@@ -509,18 +513,18 @@ function cachePeer(address, info) {
 }
 
 function updateStatusModule() {
-  if (observatoryState.networkPage !== 'bitcoin') return;
+  if (!isNetworkPageVisible('bitcoin')) return;
   const status = document.querySelector('[data-render-key="status-module"]');
   if (status) reconcileNode(status, StatusModule());
 }
 
 function scheduleNetworkPanelRender(tabs) {
-  if (observatoryState.networkPage !== 'bitcoin') return;
+  if (!isNetworkPageVisible('bitcoin')) return;
   for (const tab of tabs) dirtyNetworkTabs.add(tab);
   if (networkPanelFrame !== null) return;
   networkPanelFrame = requestAnimationFrame(() => {
     networkPanelFrame = null;
-    if (observatoryState.networkPage !== 'bitcoin') return;
+    if (!isNetworkPageVisible('bitcoin')) return;
     const tab = observatoryState.selectedTab.type;
     const needsRender = dirtyNetworkTabs.has(tab);
     dirtyNetworkTabs.clear();
@@ -1348,7 +1352,7 @@ function navigateHeaderWindow(direction, row) {
 }
 
 function scheduleViewedHeaderUpdate() {
-  if (observatoryState.networkPage !== 'bitcoin') return;
+  if (!isNetworkPageVisible('bitcoin')) return;
   if (headerViewedFrame !== null) return;
   headerViewedFrame = requestAnimationFrame(() => {
     headerViewedFrame = null;
@@ -1357,7 +1361,7 @@ function scheduleViewedHeaderUpdate() {
 }
 
 function updateViewedHeaderHeight() {
-  if (observatoryState.networkPage !== 'bitcoin') return;
+  if (!isNetworkPageVisible('bitcoin')) return;
   const row = document.querySelector('.block-header-row');
   if (!row || row.clientWidth === 0) return;
   const bounds = row.getBoundingClientRect();
@@ -1585,30 +1589,40 @@ function makeChannelDelete() {
   };
 }
 
+function isNetworkPageVisible(page) {
+  return observatoryState.activeView === 'observatory' && observatoryState.networkPage === page;
+}
+
+function renderObservatoryIdentity() {
+  const name = document.getElementById('observatory-name');
+  if (!name) return;
+  const patp = observatoryState.observatoryOur?.patp ?? (our ? `~${our.replace(/^~/, '')}` : '');
+  name.textContent = patp ? formatCometName(patp, observatoryState) : 'Loading identity…';
+  if (patp) document.title = name.textContent;
+}
+
 // Background Bitcoin scries/subscriptions keep caches current without
 // rebuilding the Urbit page.  Observatory updates follow the same rule.
 function renderBitcoinObservatory(...args) {
-  if (observatoryState.networkPage === 'bitcoin') renderObservatory(...args);
+  if (isNetworkPageVisible('bitcoin')) renderObservatory(...args);
 }
 
 function renderUrbitObservatory(...args) {
-  if (observatoryState.networkPage === 'urbit') renderObservatory(...args);
+  if (isNetworkPageVisible('urbit')) renderObservatory(...args);
 }
 
 function renderObservatory(scrollAnchor = captureHeaderScrollAnchor()) {
+  renderObservatoryIdentity();
+  if (observatoryState.activeView !== 'observatory') return;
+  const root = document.getElementById('observatory-root');
+  if (!root) return;
   captureMempoolScrollPosition();
   const hadCometGraph = Boolean(document.querySelector('.comet-network'));
   const nextRoot = element('div', {
     key: 'observatory-root',
     attributes: { id: 'observatory-root' }
   }, [ObservatoryApp(observatoryState)]);
-  const root = document.getElementById('observatory-root');
-
-  if (!root) {
-    document.body.replaceChildren(nextRoot);
-  } else {
-    reconcileNode(root, nextRoot);
-  }
+  reconcileNode(root, nextRoot);
 
   restoreHeaderScrollAnchor(scrollAnchor);
   positionMempoolSpectrogram();
@@ -1791,7 +1805,7 @@ function reconcileNode(currentNode, nextNode) {
 }
 
 function updateFilterHeaderLine(height) {
-  if (observatoryState.networkPage !== 'bitcoin') return;
+  if (!isNetworkPageVisible('bitcoin')) return;
   const card = document.querySelector(
     `.block-header-card[data-block-height="${height}"]`
   );
@@ -3716,13 +3730,13 @@ function stopCometPan() {
 function startCometPan(dx, dy, owner, pointerId = null) {
   stopCometPan();
   const viewport = document.querySelector('.comet-network');
-  if (!viewport || observatoryState.networkPage !== 'urbit') return;
+  if (!viewport || !isNetworkPageVisible('urbit')) return;
   const pan = { dx, dy, owner, pointerId, frame: null, last: performance.now() };
   cometPan = pan;
   const step = (now) => {
     if (cometPan !== pan) return;
     const graph = document.querySelector('.comet-network');
-    if (!graph || document.hidden || observatoryState.networkPage !== 'urbit') {
+    if (!graph || document.hidden || !isNetworkPageVisible('urbit')) {
       stopCometPan();
       return;
     }
@@ -4278,60 +4292,33 @@ function selectNetworkPage(page) {
   renderObservatory(page === 'bitcoin' ? observatoryState.bitcoinHeaderScrollAnchor : null);
 }
 
-function NetworkPageTab(page, label, state) {
-  const selected = state.networkPage === page;
-  const tab = listen(element('button', {
-    key: `network-page-tab:${page}`, className: 'network-page-tab', text: label,
-    attributes: {
-      type: 'button', role: 'tab', id: `network-page-tab-${page}`,
-      'aria-selected': String(selected), 'aria-controls': `network-page-${page}`,
-      tabindex: selected ? '0' : '-1'
-    }
-  }), 'click', () => selectNetworkPage(page));
-  return listen(tab, 'keydown', (event) => {
-    const destination = { ArrowLeft: page === 'urbit' ? 'bitcoin' : 'urbit',
-      ArrowRight: page === 'urbit' ? 'bitcoin' : 'urbit', Home: 'urbit', End: 'bitcoin' }[event.key];
-    if (!destination) return;
-    event.preventDefault();
-    selectNetworkPage(destination);
-    document.getElementById(`network-page-tab-${destination}`)?.focus();
-  });
+function captureObservatoryView() {
+  if (observatoryState.activeView !== 'observatory') return;
+  captureMempoolScrollPosition();
+  const graph = document.querySelector('.comet-network');
+  if (graph) observatoryState.cometGraphScroll = { left: graph.scrollLeft, top: graph.scrollTop };
+  if (observatoryState.networkPage === 'bitcoin') {
+    observatoryState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
+    observatoryState.bitcoinHeaderAtStart = headerRowIsAtStart();
+  }
 }
 
-function GWLogo() {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('data-render-key', 'comet-identity-logo');
-  svg.setAttribute('class', 'comet-identity-panel__logo');
-  svg.setAttribute('viewBox', '0 0 10 10');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', 'M5 0v5.6m-5 0h10m-8.35 2h6.7m-5 2h3.3');
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', 'currentColor');
-  path.setAttribute('stroke-width', '0.8');
-  svg.append(path);
-  return svg;
-}
-
-function CometIdentityPanel(state) {
-  return element('header', {
-    key: 'comet-identity-panel', className: 'panel comet-identity-panel',
-    attributes: { 'aria-label': 'Your comet' }
-  }, [
-    element('h2', { className: 'comet-identity-panel__name' }, [
-      GWLogo(),
-      element('span', { text: formatCometName(state.observatoryOur?.patp ?? our, state) })
-    ]),
-    element('nav', {
-      key: 'network-page-tabs', className: 'network-page-tabs',
-      attributes: { role: 'tablist', 'aria-label': 'Network pages' }
-    }, [
-      NetworkPageTab('urbit', 'Urbit Network', state),
-      NetworkPageTab('bitcoin', 'Bitcoin Network', state)
-    ])
-  ]);
-}
+addEventListener('observatory:before-navigation', captureObservatoryView);
+addEventListener('observatory:navigate', (event) => {
+  const { view, network } = event.detail;
+  observatoryState.activeView = view;
+  if (view !== 'observatory') {
+    stopCometPan();
+    stopMempoolClock();
+    if (networkPanelFrame !== null) cancelAnimationFrame(networkPanelFrame);
+    networkPanelFrame = null;
+    dirtyNetworkTabs.clear();
+    return;
+  }
+  const changed = network !== observatoryState.networkPage;
+  selectNetworkPage(network);
+  if (!changed) renderObservatory(network === 'bitcoin' ? observatoryState.bitcoinHeaderScrollAnchor : null);
+});
 
 function cometSearchNames(comet, format) {
   return (format === 'patp' ? [comet.patp, truncateCometPatp(comet.patp)]
@@ -4450,14 +4437,14 @@ function CometSearchName(name, query) {
 }
 
 function renderCometSearch() {
-  if (observatoryState.networkPage !== 'urbit') return;
+  if (!isNetworkPageVisible('urbit')) return;
   const form = document.querySelector('[data-render-key="comet-search"]');
   if (form) reconcileNode(form, CometSearch(observatoryState));
   else renderUrbitObservatory();
 }
 
 addEventListener('keydown', (event) => {
-  if (observatoryState.networkPage !== 'urbit' || event.key !== '/' ||
+  if (!isNetworkPageVisible('urbit') || event.key !== '/' ||
       event.defaultPrevented || event.isComposing || event.repeat ||
       event.ctrlKey || event.metaKey || event.altKey ||
       event.target?.isContentEditable || event.target?.closest?.('input, textarea, select')) return;
@@ -4757,7 +4744,7 @@ function handleMempoolPanelScroll(event) {
   const delta = current.scrollLeft - previous.left;
   mempoolScrollPositions.set(current, { left: current.scrollLeft, direction: Math.sign(delta) || previous.direction });
   if (mempoolScrollFrame !== null || suppressMempoolScroll ||
-      observatoryState.networkPage !== 'bitcoin' || observatoryState.selectedTab.type !== 'mempool') return;
+      !isNetworkPageVisible('bitcoin') || observatoryState.selectedTab.type !== 'mempool') return;
   mempoolScrollFrame = requestAnimationFrame(() => {
     mempoolScrollFrame = null;
     const viewport = document.querySelector('.mempool-panel__viewport');
@@ -4828,7 +4815,7 @@ function startMempoolClock() {
   if (mempoolClockFrame !== null || document.hidden) return;
   const tick = () => {
     mempoolClockFrame = null;
-    if (document.hidden || observatoryState.networkPage !== 'bitcoin' ||
+    if (document.hidden || !isNetworkPageVisible('bitcoin') ||
         observatoryState.selectedTab.type !== 'mempool' || observatoryState.mempoolWindowEnd !== null) return;
     const plot = document.querySelector('.mempool-panel__plot');
     if (!plot) return;
@@ -5065,8 +5052,7 @@ function UrbitNetworkPage(state) {
 }
 
 function ObservatoryApp(state) {
-  return element('main', { key: 'observatory', className: 'observatory' }, [
-    CometIdentityPanel(state),
+  return element('div', { key: 'observatory', className: 'observatory' }, [
     state.networkPage === 'bitcoin' ? BitcoinNetworkPage(state) : UrbitNetworkPage(state)
   ]);
 }

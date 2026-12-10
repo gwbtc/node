@@ -29,7 +29,7 @@
 
 main > [data-view="my-node"],
 .mn-panel,
-body[data-active-view="my-node"] main > [data-view="explorer"] {
+body[data-active-view="my-node"] main > [data-view="observatory"] {
   display: none;
 }
 
@@ -60,6 +60,13 @@ body[data-active-panel="mcp-tools"] .mn-panel[data-panel="mcp-tools"] {
 .topbar {
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-surface);
+}
+
+.topbar__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .mn-subnav {
