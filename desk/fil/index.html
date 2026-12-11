@@ -4,8 +4,10 @@
     <title>Observatory</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="/utilities/style.css">
-    <link rel="stylesheet" href="/utilities/observatory.css">
-    <script type="module" src="/utilities/observatory.js"></script>
+    <link rel="stylesheet" href="/utilities/bitcoin-client/bitcoin-client.css">
+    <link rel="stylesheet" href="/utilities/observatory/observatory.css">
+    <script type="module" src="/utilities/bitcoin-client/bitcoin-client.js"></script>
+    <script type="module" src="/utilities/observatory/observatory.js"></script>
   </head>
   <body>
     <header class="topbar">
@@ -22,7 +24,14 @@
       </nav>
     </header>
     <main>
-      <section data-view="observatory"><div id="observatory-root"></div></section>
+      <section data-view="observatory">
+        <section id="network-page-urbit" aria-labelledby="network-page-tab-urbit">
+          <div id="observatory-root"></div>
+        </section>
+        <section id="network-page-bitcoin" aria-labelledby="network-page-tab-bitcoin">
+          <div id="bitcoin-client-root" data-render-key="bitcoin-client-root"></div>
+        </section>
+      </section>
       <section data-view="my-node">
         <div id="my-node-root"></div>
         <nav class="mn-subnav">

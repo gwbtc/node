@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@200&display=swap');
+
 :root {
   --ui-bg: #080a0e;
   --ui-surface: #0e1117;
@@ -27,9 +29,55 @@
   font-synthesis: none;
 }
 
+* {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--ui-bg);
+}
+
+p,
+h1,
+h2,
+h3,
+dl,
+dd {
+  margin: 0;
+}
+
+.comet-identity-panel__name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-family: "Roboto Condensed", "Arial Narrow", sans-serif;
+  font-size: 1.15rem;
+  font-weight: 200;
+  overflow-wrap: anywhere;
+}
+
+.comet-identity-panel__logo {
+  width: 20px;
+  height: 20px;
+  margin-right: 0.4rem;
+  flex: none;
+}
+
+.comet-identity-panel__name span {
+  min-width: 0;
+}
+
 main > [data-view="my-node"],
 .mn-panel,
-body[data-active-view="my-node"] main > [data-view="observatory"] {
+body[data-active-view="my-node"] main > [data-view="observatory"],
+body:not([data-active-network="bitcoin"]) #network-page-bitcoin,
+body[data-active-network="bitcoin"] #network-page-urbit {
   display: none;
 }
 

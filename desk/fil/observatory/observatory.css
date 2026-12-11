@@ -1,0 +1,31 @@
+#observatory-root {
+  display: grid;
+  gap: 20px;
+  width: min(1200px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 20px 0 56px;
+}
+
+.observatory-panel {
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+
+.observatory-panel--top {
+  height: clamp(384px, 78vh, 624px);
+}
+
+.observatory-panel--bottom {
+  min-height: 160px;
+}
+
+@media (max-width: 640px) {
+  #observatory-root {
+    width: calc(100% - 20px);
+    padding-top: 12px;
+  }
+
+  .observatory-panel--top {
+    height: clamp(256px, 52vh, 416px);
+  }
+}

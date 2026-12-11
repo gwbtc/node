@@ -24,16 +24,7 @@ const dirtyNetworkTabs = new Set();
 const positionedMempoolViewports = new WeakSet();
 const mempoolScrollPositions = new WeakMap();
 let syncStatusRevision = 0;
-let cometRefreshFeedbackTimer = null;
-let cometNameFeedbackTimer = null;
-let cometPan = null;
-let cometPanClickUntil = 0;
-let cometZoomAnimations = [];
-
-const observatoryState = {
-  networkPage: 'urbit',
-  activeView: 'observatory',
-  cometGraphScroll: null,
+const bitcoinState = {
   bitcoinHeaderScrollAnchor: null,
   bitcoinHeaderAtStart: true,
   network: null,
@@ -60,22 +51,6 @@ const observatoryState = {
   pendingFilterHeaderHeights: new Set(),
   filterHeaderHeightsInFlight: new Set(),
   peers: null,
-  cometSponsorshipGraph: null,
-  cometNyms: new Map(),
-  cometNameFormat: 'nym',
-  cometNameTogglePulse: 0,
-  cometGraphZoom: 'full',
-  cometSearchOpen: false,
-  cometSearchQuery: '',
-  cometSearchActiveIndex: 0,
-  cometSearchError: null,
-  observatoryOur: null,
-  selectedCometPatp: null,
-  cometScryError: null,
-  cometRefreshState: 'idle',
-  cometPeers: new Map(),
-  pendingCometPeers: new Set(),
-  cometPeerErrors: new Map(),
   addresses: null,
   blacklist: null,
   selectedTab: { type: 'peers' },
@@ -130,16 +105,12 @@ const searchHeaderPlaceholders = Array.from(
 );
 
 addEventListener('DOMContentLoaded', async () => {
-  observatoryState.activeView = document.body.dataset.activeView ?? 'observatory';
-  observatoryState.networkPage = document.body.dataset.activeNetwork ?? 'urbit';
   our = document.documentElement.getAttribute('our')
     || (await (await fetch('/~/name')).text()).trim().replace(/^~/, '');
-  renderObservatory();
-  scryComets();
-  scryObservatoryOur();
+  renderBitcoinClient();
   setInterval(() => {
-    if (isNetworkPageVisible('bitcoin') && observatoryState.selectedTab.type === 'mempool' &&
-        observatoryState.mempoolIsActive === true) scheduleNetworkPanelRender(['mempool']);
+    if (isBitcoinVisible() && bitcoinState.selectedTab.type === 'mempool' &&
+        bitcoinState.mempoolIsActive === true) scheduleNetworkPanelRender(['mempool']);
   }, 60000);
   const hasValidNetwork = await scryNetwork();
   if (hasValidNetwork) connectToShip();
@@ -147,149 +118,8 @@ addEventListener('DOMContentLoaded', async () => {
 
 function handleConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return;
-  observatoryState.config = config;
-  if (observatoryState.selectedTab.type === 'config') renderBitcoinObservatory();
-}
-
-async function scryObservatoryOur() {
-  try {
-    const response = await fetch(`${window.location.origin}/~/scry/observatory/our.json`);
-    if (!response.ok) {
-      throw new Error(`Observatory our scry failed with status ${response.status}`);
-    }
-    const data = await response.json();
-    if (!data || typeof data.patp !== 'string' || !Array.isArray(data.custody)) {
-      throw new Error('Expected Observatory identity and custody data');
-    }
-    observatoryState.observatoryOur = data;
-    renderObservatory();
-  } catch (error) {
-    console.error('Unable to load Observatory identity:', error);
-  }
-}
-
-async function scryComets() {
-  if (observatoryState.cometRefreshState === 'loading') return;
-  if (cometRefreshFeedbackTimer !== null) {
-    clearTimeout(cometRefreshFeedbackTimer);
-    cometRefreshFeedbackTimer = null;
-  }
-  observatoryState.cometRefreshState = 'loading';
-  observatoryState.cometScryError = null;
-  renderUrbitObservatory();
-  try {
-    const response = await fetch(`${window.location.origin}/~/scry/observatory/comets.json`);
-    if (!response.ok) {
-      throw new Error(`Comets scry failed with status ${response.status}`);
-    }
-
-    observatoryState.cometSponsorshipGraph = buildCometSponsorshipGraph(await response.json());
-    observatoryState.cometNyms = indexCometNyms(observatoryState.cometSponsorshipGraph);
-    const ownPatp = observatoryState.observatoryOur?.patp ?? our;
-    const selectable = observatoryState.cometSponsorshipGraph.flatMap((comet) =>
-      comet.patp === ownPatp ? comet.sponsees : [comet]);
-    observatoryState.selectedCometPatp = selectable[0]?.patp ?? null;
-    observatoryState.cometScryError = null;
-    scryCometPeer(observatoryState.selectedCometPatp);
-    observatoryState.cometRefreshState = 'success';
-    cometRefreshFeedbackTimer = setTimeout(() => {
-      cometRefreshFeedbackTimer = null;
-      observatoryState.cometRefreshState = 'idle';
-      renderUrbitObservatory();
-    }, 360);
-  } catch (error) {
-    observatoryState.cometRefreshState = 'idle';
-    observatoryState.cometScryError = 'Unable to load comets from Observatory.';
-    console.error('Unable to load Observatory comets:', error);
-  }
-  renderUrbitObservatory();
-}
-
-async function scryCometPeer(patp) {
-  if (!patp || observatoryState.cometPeers.has(patp) || observatoryState.pendingCometPeers.has(patp)) return;
-  observatoryState.pendingCometPeers.add(patp);
-  observatoryState.cometPeerErrors.delete(patp);
-  try {
-    const response = await fetch(`${window.location.origin}/~/scry/observatory/peer/${encodeURIComponent(patp)}.json`);
-    // The vane/agent has no known legacy peer record for this identity.
-    if (response.status === 404) {
-      observatoryState.cometPeers.set(patp, null);
-    } else {
-      if (!response.ok) throw new Error(`Peer scry failed with status ${response.status}`);
-      const peer = await response.json();
-      if (peer !== null && (typeof peer !== 'object' || Array.isArray(peer))) {
-        throw new Error('Expected Observatory peer data');
-      }
-      observatoryState.cometPeers.set(patp, peer);
-    }
-  } catch (error) {
-    observatoryState.cometPeerErrors.set(patp, 'Unable to load networking data.');
-    console.error(`Unable to load Observatory peer ${patp}:`, error);
-  } finally {
-    observatoryState.pendingCometPeers.delete(patp);
-    // An older response may populate its cache, but never replaces the
-    // details belonging to the comet the user has since selected.
-    if (observatoryState.selectedCometPatp === patp) renderUrbitObservatory();
-  }
-}
-
-// A forest of { patp, nym, verified, sponsees: [...] } nodes, including sponsors
-// mentioned only as parents.  Index first so input order does not matter.
-function buildCometSponsorshipGraph(comets) {
-  if (!Array.isArray(comets)) throw new Error('Expected an Observatory comets array');
-
-  const nodes = new Map();
-  const parents = new Map();
-  function getNode(comet) {
-    if (!comet || typeof comet.patp !== 'string' || !comet.patp) {
-      throw new Error('Expected a comet with a patp');
-    }
-    if (!nodes.has(comet.patp)) {
-      nodes.set(comet.patp, {
-        patp: comet.patp, nym: comet.nym || '', verified: comet.verified === true, sponsees: []
-      });
-    } else {
-      const node = nodes.get(comet.patp);
-      if (comet.nym) node.nym = comet.nym;
-      // A parent reference or trusted duplicate must not undo verification.
-      node.verified ||= comet.verified === true;
-    }
-    return nodes.get(comet.patp);
-  }
-
-  for (const comet of comets) {
-    const node = getNode(comet);
-    parents.delete(node.patp);
-    if (comet.sponsor) {
-      const sponsor = getNode(comet.sponsor);
-      if (sponsor.patp !== node.patp) parents.set(node.patp, sponsor.patp);
-    }
-  }
-
-  // Break a cyclic sponsorship edge before nesting, preserving every
-  // identity while ensuring the graph can be traversed and serialized.
-  const complete = new Set();
-  for (const patp of nodes.keys()) {
-    const path = new Set();
-    let current = patp;
-    while (current !== undefined && !complete.has(current)) {
-      if (path.has(current)) {
-        parents.delete(current);
-        break;
-      }
-      path.add(current);
-      current = parents.get(current);
-    }
-    for (const visited of path) complete.add(visited);
-  }
-
-  const roots = [];
-  for (const [patp, node] of nodes) {
-    const sponsor = parents.get(patp);
-    if (sponsor === undefined) roots.push(node);
-    else nodes.get(sponsor).sponsees.push(node);
-  }
-  return roots;
+  bitcoinState.config = config;
+  if (bitcoinState.selectedTab.type === 'config') renderBitcoinClient();
 }
 
 async function scryNetwork() {
@@ -302,8 +132,8 @@ async function scryNetwork() {
     const network = await response.json();
     if (network !== 'mainnet' && network !== 'regtest') return false;
 
-    observatoryState.network = network;
-    renderBitcoinObservatory();
+    bitcoinState.network = network;
+    renderBitcoinClient();
     return true;
   } catch {
     return false;
@@ -322,15 +152,15 @@ async function connectToShip() {
   eventSource = new EventSource(channelPath);
   eventSource.addEventListener('message', handleChannelStream);
   eventSource.addEventListener('error', () => {
-    if (eventSource.readyState !== EventSource.CONNECTING || observatoryState.shipReconnecting) return;
-    observatoryState.shipReconnecting = true;
-    renderBitcoinObservatory();
+    if (eventSource.readyState !== EventSource.CONNECTING || bitcoinState.shipReconnecting) return;
+    bitcoinState.shipReconnecting = true;
+    renderBitcoinClient();
   });
   eventSource.addEventListener('open', () => {
     refreshIsSynced();
-    if (!observatoryState.shipReconnecting) return;
-    observatoryState.shipReconnecting = false;
-    renderBitcoinObservatory();
+    if (!bitcoinState.shipReconnecting) return;
+    bitcoinState.shipReconnecting = false;
+    renderBitcoinClient();
   });
   updateBestFilterHeaderPolling();
 }
@@ -350,16 +180,16 @@ async function handleChannelStream(event) {
   } else if (update.type === 'is-synced') {
     handleIsSynced(update.data);
   } else if (update.type === 'mempool-is-active') {
-    if (typeof update.data === 'boolean' && update.data !== observatoryState.mempoolIsActive) {
-      const firstUpdate = observatoryState.mempoolIsActive === null;
-      observatoryState.mempoolIsActive = update.data;
+    if (typeof update.data === 'boolean' && update.data !== bitcoinState.mempoolIsActive) {
+      const firstUpdate = bitcoinState.mempoolIsActive === null;
+      bitcoinState.mempoolIsActive = update.data;
       if (firstUpdate && update.data) {
-        observatoryState.selectedTab = { type: 'mempool' };
+        bitcoinState.selectedTab = { type: 'mempool' };
       }
       if (update.data && !subPathsToActIds['/mempool']) {
         sendActions([makeSubscribe('/mempool')]);
       }
-      if (['mempool', 'config'].includes(observatoryState.selectedTab.type)) renderBitcoinObservatory();
+      if (['mempool', 'config'].includes(bitcoinState.selectedTab.type)) renderBitcoinClient();
     }
   } else if (update.type === 'mempool') {
     handleMempool(update.data);
@@ -418,23 +248,23 @@ function deleteMempoolTimeEntry(index, wtxid, entry) {
 }
 
 function clearMempoolDeparture(wtxid) {
-  const departure = observatoryState.mempoolDepartures.get(wtxid);
+  const departure = bitcoinState.mempoolDepartures.get(wtxid);
   if (!departure) return;
   clearTimeout(departure.timer);
-  observatoryState.mempoolDepartures.delete(wtxid);
+  bitcoinState.mempoolDepartures.delete(wtxid);
 }
 
 function animateMempoolDeletion(wtxid, entry, reason) {
   if (!entry || !['evicted', 'confirmed'].includes(reason) ||
-      !isNetworkPageVisible('bitcoin') || observatoryState.selectedTab.type !== 'mempool' ||
-      observatoryState.mempoolIsActive !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const range = mempoolSpectrogramRange(observatoryState);
+      !isBitcoinVisible() || bitcoinState.selectedTab.type !== 'mempool' ||
+      bitcoinState.mempoolIsActive !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const range = mempoolSpectrogramRange(bitcoinState);
   if (Number(entry.time) < range.start || Number(entry.time) > range.end) return;
   const departure = { entry, reason, startedAt: Date.now() };
-  observatoryState.mempoolDepartures.set(wtxid, departure);
+  bitcoinState.mempoolDepartures.set(wtxid, departure);
   departure.timer = setTimeout(() => {
-    if (observatoryState.mempoolDepartures.get(wtxid) !== departure) return;
-    observatoryState.mempoolDepartures.delete(wtxid);
+    if (bitcoinState.mempoolDepartures.get(wtxid) !== departure) return;
+    bitcoinState.mempoolDepartures.delete(wtxid);
     scheduleNetworkPanelRender(['mempool']);
   }, reason === 'confirmed' ? 800 : 550);
 }
@@ -442,26 +272,26 @@ function animateMempoolDeletion(wtxid, entry, reason) {
 function handleMempool(update) {
   if (!update || typeof update.type !== 'string') return;
   if (update.type === 'all' && Array.isArray(update.mempool)) {
-    for (const wtxid of observatoryState.mempoolDepartures.keys()) clearMempoolDeparture(wtxid);
-    observatoryState.mempool = new Map();
+    for (const wtxid of bitcoinState.mempoolDepartures.keys()) clearMempoolDeparture(wtxid);
+    bitcoinState.mempool = new Map();
     for (const item of update.mempool) {
       if (item && typeof item.wtxid === 'string' && item.entry) {
-        observatoryState.mempool.set(item.wtxid, item.entry);
+        bitcoinState.mempool.set(item.wtxid, item.entry);
       }
     }
-    observatoryState.mempoolByTime = buildMempoolTimeIndex(observatoryState.mempool);
+    bitcoinState.mempoolByTime = buildMempoolTimeIndex(bitcoinState.mempool);
   } else if (update.type === 'put' && typeof update.wtxid === 'string' && update.entry) {
     clearMempoolDeparture(update.wtxid);
-    observatoryState.mempool ??= new Map();
-    deleteMempoolTimeEntry(observatoryState.mempoolByTime, update.wtxid, observatoryState.mempool.get(update.wtxid));
-    observatoryState.mempool.set(update.wtxid, update.entry);
-    putMempoolTimeEntry(observatoryState.mempoolByTime, update.wtxid, update.entry);
+    bitcoinState.mempool ??= new Map();
+    deleteMempoolTimeEntry(bitcoinState.mempoolByTime, update.wtxid, bitcoinState.mempool.get(update.wtxid));
+    bitcoinState.mempool.set(update.wtxid, update.entry);
+    putMempoolTimeEntry(bitcoinState.mempoolByTime, update.wtxid, update.entry);
   } else if (update.type === 'del' && Array.isArray(update.dels)) {
     for (const item of update.dels) {
       if (item && typeof item.wtxid === 'string') {
-        const entry = observatoryState.mempool?.get(item.wtxid);
-        deleteMempoolTimeEntry(observatoryState.mempoolByTime, item.wtxid, entry);
-        observatoryState.mempool?.delete(item.wtxid);
+        const entry = bitcoinState.mempool?.get(item.wtxid);
+        deleteMempoolTimeEntry(bitcoinState.mempoolByTime, item.wtxid, entry);
+        bitcoinState.mempool?.delete(item.wtxid);
         animateMempoolDeletion(item.wtxid, entry, item.reason);
       }
     }
@@ -493,18 +323,18 @@ function peerKey(address) {
 function cachePeer(address, info) {
   if (!address || !info) return;
   const key = peerKey(address);
-  observatoryState.peers ??= new Map();
-  observatoryState.peers.set(key, { key, address, info });
-  if (!observatoryState.peerConnectAddress.trim() || !observatoryState.peerConnectPort.trim()) return;
+  bitcoinState.peers ??= new Map();
+  bitcoinState.peers.set(key, { key, address, info });
+  if (!bitcoinState.peerConnectAddress.trim() || !bitcoinState.peerConnectPort.trim()) return;
   try {
-    const enteredAddress = parsePeerIp(observatoryState.peerConnectAddress);
-    const port = observatoryState.peerConnectPort.trim();
+    const enteredAddress = parsePeerIp(bitcoinState.peerConnectAddress);
+    const port = bitcoinState.peerConnectPort.trim();
     if (/^[0-9]+$/.test(port)) {
       enteredAddress.port = Number(port);
       if (peerKey(enteredAddress) === key) {
-        observatoryState.peerConnectAddress = '';
-        observatoryState.peerConnectPort = '';
-        observatoryState.peerConnectError = null;
+        bitcoinState.peerConnectAddress = '';
+        bitcoinState.peerConnectPort = '';
+        bitcoinState.peerConnectError = null;
       }
     }
   } catch {
@@ -513,19 +343,19 @@ function cachePeer(address, info) {
 }
 
 function updateStatusModule() {
-  if (!isNetworkPageVisible('bitcoin')) return;
+  if (!isBitcoinVisible()) return;
   const status = document.querySelector('[data-render-key="status-module"]');
   if (status) reconcileNode(status, StatusModule());
 }
 
 function scheduleNetworkPanelRender(tabs) {
-  if (!isNetworkPageVisible('bitcoin')) return;
+  if (!isBitcoinVisible()) return;
   for (const tab of tabs) dirtyNetworkTabs.add(tab);
   if (networkPanelFrame !== null) return;
   networkPanelFrame = requestAnimationFrame(() => {
     networkPanelFrame = null;
-    if (!isNetworkPageVisible('bitcoin')) return;
-    const tab = observatoryState.selectedTab.type;
+    if (!isBitcoinVisible()) return;
+    const tab = bitcoinState.selectedTab.type;
     const needsRender = dirtyNetworkTabs.has(tab);
     dirtyNetworkTabs.clear();
     if (!needsRender) return;
@@ -533,56 +363,56 @@ function scheduleNetworkPanelRender(tabs) {
     if (tab === 'mempool') {
       captureMempoolScrollPosition();
       const panel = document.querySelector('[data-render-key="mempool-panel"]');
-      if (panel) reconcileNode(panel, MempoolPanel(observatoryState));
+      if (panel) reconcileNode(panel, MempoolPanel(bitcoinState));
       positionMempoolSpectrogram();
       return;
     }
     const panel = document.querySelector('[data-render-key="peers-panel"]');
     if (!panel) return;
     reconcileNode(panel, PeersPanel(
-      observatoryState.peers, observatoryState.addresses, observatoryState.blacklist, tab
+      bitcoinState.peers, bitcoinState.addresses, bitcoinState.blacklist, tab
     ));
   });
 }
 
 function handlePeers(peersUpdate) {
   if (!peersUpdate || typeof peersUpdate.type !== 'string') return;
-  const wasNetworkConnected = hasNetworkConnection(observatoryState);
+  const wasNetworkConnected = hasNetworkConnection(bitcoinState);
 
   if (peersUpdate.type === 'all') {
-    observatoryState.peers = new Map();
+    bitcoinState.peers = new Map();
     for (const peer of peersUpdate.peers ?? []) {
       cachePeer(peer.address, peer.info);
     }
-    for (const key of observatoryState.pendingPeerDisconnects) {
-      if (!observatoryState.peers.has(key)) {
-        observatoryState.pendingPeerDisconnects.delete(key);
+    for (const key of bitcoinState.pendingPeerDisconnects) {
+      if (!bitcoinState.peers.has(key)) {
+        bitcoinState.pendingPeerDisconnects.delete(key);
       }
     }
-    if (observatoryState.peers.size === 0) observatoryState.peers = null;
-    for (const key of observatoryState.peerSettingsOpen) {
-      if (!observatoryState.peers?.has(key)) observatoryState.peerSettingsOpen.delete(key);
+    if (bitcoinState.peers.size === 0) bitcoinState.peers = null;
+    for (const key of bitcoinState.peerSettingsOpen) {
+      if (!bitcoinState.peers?.has(key)) bitcoinState.peerSettingsOpen.delete(key);
     }
-    for (const key of observatoryState.peerBanForms.keys()) {
-      if (!observatoryState.peers?.has(key)) observatoryState.peerBanForms.delete(key);
+    for (const key of bitcoinState.peerBanForms.keys()) {
+      if (!bitcoinState.peers?.has(key)) bitcoinState.peerBanForms.delete(key);
     }
   } else if (peersUpdate.type === 'put') {
     cachePeer(peersUpdate.address, peersUpdate.info);
   } else if (peersUpdate.type === 'del' && peersUpdate.address) {
     const key = peerKey(peersUpdate.address);
-    observatoryState.pendingPeerDisconnects.delete(key);
-    observatoryState.peerSettingsOpen.delete(key);
-    observatoryState.peerBanForms.delete(key);
-    observatoryState.peers?.delete(key);
-    if (observatoryState.peers?.size === 0) observatoryState.peers = null;
+    bitcoinState.pendingPeerDisconnects.delete(key);
+    bitcoinState.peerSettingsOpen.delete(key);
+    bitcoinState.peerBanForms.delete(key);
+    bitcoinState.peers?.delete(key);
+    if (bitcoinState.peers?.size === 0) bitcoinState.peers = null;
   } else {
     return;
   }
 
-  for (const key of observatoryState.pendingPeerConnects) {
-    if (observatoryState.peers?.has(key)) observatoryState.pendingPeerConnects.delete(key);
+  for (const key of bitcoinState.pendingPeerConnects) {
+    if (bitcoinState.peers?.has(key)) bitcoinState.pendingPeerConnects.delete(key);
   }
-  if (wasNetworkConnected !== hasNetworkConnection(observatoryState)) {
+  if (wasNetworkConnected !== hasNetworkConnection(bitcoinState)) {
     updateStatusModule();
     refreshIsSynced();
   }
@@ -592,32 +422,32 @@ function handlePeers(peersUpdate) {
 function cacheAddress(address, info) {
   if (!address || !info) return;
   const key = peerKey(address);
-  observatoryState.addresses ??= new Map();
-  observatoryState.addresses.set(key, { key, address, info });
+  bitcoinState.addresses ??= new Map();
+  bitcoinState.addresses.set(key, { key, address, info });
 }
 
 function handleAddresses(addressesUpdate) {
   if (!addressesUpdate || typeof addressesUpdate.type !== 'string') return;
 
   if (addressesUpdate.type === 'all') {
-    observatoryState.addresses = new Map();
+    bitcoinState.addresses = new Map();
     for (const address of addressesUpdate.addresses ?? []) {
       cacheAddress(address.address, address.info);
     }
   } else if (addressesUpdate.type === 'put') {
     cacheAddress(addressesUpdate.address, addressesUpdate.info);
   } else if (addressesUpdate.type === 'del' && addressesUpdate.address) {
-    observatoryState.addresses ??= new Map();
-    observatoryState.addresses.delete(peerKey(addressesUpdate.address));
+    bitcoinState.addresses ??= new Map();
+    bitcoinState.addresses.delete(peerKey(addressesUpdate.address));
   } else {
     return;
   }
 
-  for (const key of observatoryState.addressSettingsOpen) {
-    if (!observatoryState.addresses?.has(key)) observatoryState.addressSettingsOpen.delete(key);
+  for (const key of bitcoinState.addressSettingsOpen) {
+    if (!bitcoinState.addresses?.has(key)) bitcoinState.addressSettingsOpen.delete(key);
   }
-  for (const key of observatoryState.addressBanForms.keys()) {
-    if (!observatoryState.addresses?.has(key)) observatoryState.addressBanForms.delete(key);
+  for (const key of bitcoinState.addressBanForms.keys()) {
+    if (!bitcoinState.addresses?.has(key)) bitcoinState.addressBanForms.delete(key);
   }
   scheduleNetworkPanelRender(['addresses']);
 }
@@ -625,35 +455,35 @@ function handleAddresses(addressesUpdate) {
 function cacheBlacklistEntry(address, info) {
   if (!address || !info) return;
   const key = peerKey(address);
-  observatoryState.blacklist ??= new Map();
-  observatoryState.blacklist.set(key, { key, address, info });
+  bitcoinState.blacklist ??= new Map();
+  bitcoinState.blacklist.set(key, { key, address, info });
 }
 
 function handleBlacklist(blacklistUpdate) {
   if (!blacklistUpdate || typeof blacklistUpdate.type !== 'string') return;
 
   if (blacklistUpdate.type === 'all') {
-    observatoryState.blacklist = new Map();
+    bitcoinState.blacklist = new Map();
     for (const entry of blacklistUpdate.blacklist ?? []) {
       cacheBlacklistEntry(entry.address, entry.info);
     }
   } else if (blacklistUpdate.type === 'put') {
     cacheBlacklistEntry(blacklistUpdate.address, blacklistUpdate.info);
   } else if (blacklistUpdate.type === 'del' && blacklistUpdate.address) {
-    observatoryState.blacklist ??= new Map();
-    observatoryState.blacklist.delete(peerKey(blacklistUpdate.address));
+    bitcoinState.blacklist ??= new Map();
+    bitcoinState.blacklist.delete(peerKey(blacklistUpdate.address));
   } else {
     return;
   }
 
-  for (const key of observatoryState.pendingPeerUnbans) {
-    if (!observatoryState.blacklist?.has(key)) {
-      observatoryState.pendingPeerUnbans.delete(key);
-      observatoryState.blacklistSettingsOpen.delete(key);
+  for (const key of bitcoinState.pendingPeerUnbans) {
+    if (!bitcoinState.blacklist?.has(key)) {
+      bitcoinState.pendingPeerUnbans.delete(key);
+      bitcoinState.blacklistSettingsOpen.delete(key);
     }
   }
-  for (const key of observatoryState.blacklistSettingsOpen) {
-    if (!observatoryState.blacklist?.has(key)) observatoryState.blacklistSettingsOpen.delete(key);
+  for (const key of bitcoinState.blacklistSettingsOpen) {
+    if (!bitcoinState.blacklist?.has(key)) bitcoinState.blacklistSettingsOpen.delete(key);
   }
   scheduleNetworkPanelRender(['blacklist']);
 }
@@ -661,10 +491,10 @@ function handleBlacklist(blacklistUpdate) {
 function handleIsSynced(isSynced) {
   syncStatusRevision++;
   const nextIsSynced = isSynced === true;
-  const syncStatusChanged = observatoryState.isSynced !== nextIsSynced;
-  observatoryState.isSynced = nextIsSynced;
+  const syncStatusChanged = bitcoinState.isSynced !== nextIsSynced;
+  bitcoinState.isSynced = nextIsSynced;
 
-  if (observatoryState.isSynced) {
+  if (bitcoinState.isSynced) {
     stopBestBlockPolling();
     subscribeToBestBlock();
   } else {
@@ -673,7 +503,7 @@ function handleIsSynced(isSynced) {
   }
 
   updateBestFilterHeaderPolling();
-  if (syncStatusChanged) renderBitcoinObservatory();
+  if (syncStatusChanged) renderBitcoinClient();
   else updateStatusModule();
 }
 
@@ -699,7 +529,7 @@ function stopBestBlockPolling() {
 }
 
 function scheduleBestBlockPoll() {
-  if (observatoryState.isSynced || bestBlockPollTimer !== null) return;
+  if (bitcoinState.isSynced || bestBlockPollTimer !== null) return;
 
   bestBlockPollTimer = setTimeout(() => {
     bestBlockPollTimer = null;
@@ -708,7 +538,7 @@ function scheduleBestBlockPoll() {
 }
 
 function startBestBlockPolling() {
-  if (observatoryState.isSynced ||
+  if (bitcoinState.isSynced ||
       bestBlockPollInFlight ||
       bestBlockPollTimer !== null) {
     return;
@@ -733,7 +563,7 @@ async function refreshIsSynced() {
 }
 
 async function pollBestBlock() {
-  if (observatoryState.isSynced || bestBlockPollInFlight) return;
+  if (bitcoinState.isSynced || bestBlockPollInFlight) return;
 
   bestBlockPollInFlight = true;
 
@@ -747,7 +577,7 @@ async function pollBestBlock() {
       await response.json(),
       'best-block'
     );
-    if (!observatoryState.isSynced) {
+    if (!bitcoinState.isSynced) {
       handleBestBlockUpdate(bestBlockJson, { requireVisibleTip: true });
     }
   } catch {
@@ -760,7 +590,7 @@ async function pollBestBlock() {
 }
 
 function shouldPollBestFilterHeader() {
-  const { isSynced, bestBlock, bestFilterHeader } = observatoryState;
+  const { isSynced, bestBlock, bestFilterHeader } = bitcoinState;
   return !(isSynced === true && bestBlock && bestFilterHeader &&
     bestFilterHeader.height === bestBlock.height &&
     bestFilterHeader.hash === bestBlock.hash);
@@ -809,9 +639,9 @@ async function pollBestFilterHeader() {
       throw new Error('Unexpected best filter header scry response');
     }
 
-    observatoryState.bestFilterHeader = { height, hash };
+    bitcoinState.bestFilterHeader = { height, hash };
     requestPendingFilterHeaders();
-    renderBitcoinObservatory();
+    renderBitcoinClient();
   } catch {
     // A later poll will retry until syncing is complete and both tips match.
   } finally {
@@ -822,11 +652,11 @@ async function pollBestFilterHeader() {
 
 function headerRowIsAtStart() {
   const row = document.querySelector('.block-header-row');
-  return row ? row.scrollLeft <= 1 : observatoryState.bitcoinHeaderAtStart;
+  return row && isBitcoinVisible() ? row.scrollLeft <= 1 : bitcoinState.bitcoinHeaderAtStart;
 }
 
 function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
-  const previousBestBlock = observatoryState.bestBlock;
+  const previousBestBlock = bitcoinState.bestBlock;
   const nextBestBlock = {
     height: Number(bestBlockJson['block-height']),
     hash: bestBlockJson['block-hash']
@@ -835,34 +665,34 @@ function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
     previousBestBlock.height !== nextBestBlock.height ||
     previousBestBlock.hash !== nextBestBlock.hash;
 
-  observatoryState.bestBlock = nextBestBlock;
-  if (observatoryState.highestViewedHeaderHeight === null) {
-    observatoryState.highestViewedHeaderHeight = nextBestBlock.height;
+  bitcoinState.bestBlock = nextBestBlock;
+  if (bitcoinState.highestViewedHeaderHeight === null) {
+    bitcoinState.highestViewedHeaderHeight = nextBestBlock.height;
   }
   updateBestFilterHeaderPolling();
   if (!bestBlockChanged) return;
 
-  if (!observatoryState.headerWindow) {
+  if (!bitcoinState.headerWindow) {
     const lowestHeight = Math.max(
       0,
-      observatoryState.bestBlock.height - headerBatchSize + 1
+      bitcoinState.bestBlock.height - headerBatchSize + 1
     );
     setHeaderWindow({
-      highestHeight: observatoryState.bestBlock.height,
+      highestHeight: bitcoinState.bestBlock.height,
       lowestHeight
     });
     return;
   }
 
-  const wasAtTip = observatoryState.headerWindow.highestHeight ===
+  const wasAtTip = bitcoinState.headerWindow.highestHeight ===
       previousBestBlock?.height &&
     (!requireVisibleTip || headerRowIsAtStart());
 
   if (wasAtTip) {
-    const highestHeight = observatoryState.bestBlock.height;
-    let lowestHeight = observatoryState.headerWindow.lowestHeight > highestHeight
+    const highestHeight = bitcoinState.bestBlock.height;
+    let lowestHeight = bitcoinState.headerWindow.lowestHeight > highestHeight
       ? Math.max(0, highestHeight - headerBatchSize + 1)
-      : observatoryState.headerWindow.lowestHeight;
+      : bitcoinState.headerWindow.lowestHeight;
 
     if (highestHeight - lowestHeight + 1 > headerWindowSize) {
       lowestHeight = highestHeight - headerWindowSize + 1;
@@ -873,17 +703,17 @@ function handleBestBlock(bestBlockJson, { requireVisibleTip = false } = {}) {
       requireVisibleTip ? null : captureHeaderScrollAnchor()
     );
   } else {
-    renderBitcoinObservatory();
+    renderBitcoinClient();
   }
 
   const mayBeReorg = previousBestBlock &&
-    observatoryState.bestBlock.height <= previousBestBlock.height &&
-    previousBestBlock.hash !== observatoryState.bestBlock.hash;
+    bitcoinState.bestBlock.height <= previousBestBlock.height &&
+    previousBestBlock.hash !== bitcoinState.bestBlock.hash;
 
   if (mayBeReorg) {
     requestHeaderRange(
-      Math.max(0, observatoryState.bestBlock.height - headerBatchSize + 1),
-      observatoryState.bestBlock.height,
+      Math.max(0, bitcoinState.bestBlock.height - headerBatchSize + 1),
+      bitcoinState.bestBlock.height,
       true
     );
   }
@@ -902,16 +732,16 @@ function handleBestBlockUpdate(bestBlockUpdate, options = {}) {
   for (const staleBlock of bestBlockUpdate['stale-branch'] ?? []) {
     const height = Number(staleBlock['block-height']);
     const hash = staleBlock['block-hash'];
-    observatoryState.headers.delete(hash);
-    observatoryState.blocks.delete(hash);
-    observatoryState.openBlocks.delete(hash);
-    observatoryState.blockTransactionPages.delete(hash);
-    if (observatoryState.headerHashesByHeight.get(height) === hash) {
-      observatoryState.headerHashesByHeight.delete(height);
+    bitcoinState.headers.delete(hash);
+    bitcoinState.blocks.delete(hash);
+    bitcoinState.openBlocks.delete(hash);
+    bitcoinState.blockTransactionPages.delete(hash);
+    if (bitcoinState.headerHashesByHeight.get(height) === hash) {
+      bitcoinState.headerHashesByHeight.delete(height);
     }
-    if (observatoryState.selectedTab.type === 'block' &&
-        observatoryState.selectedTab.hash === hash) {
-      observatoryState.selectedTab = { type: 'peers' };
+    if (bitcoinState.selectedTab.type === 'block' &&
+        bitcoinState.selectedTab.hash === hash) {
+      bitcoinState.selectedTab = { type: 'peers' };
     }
   }
 
@@ -928,10 +758,10 @@ function formatHoonHex(hex) {
 
 function handleBlockHeader(headerJson) {
   if (!headerJson) {
-    const pendingSearch = observatoryState.pendingHeaderSearch;
-    observatoryState.pendingHeaderSearch = null;
-    observatoryState.headerSearchError = 'Unknown block hash';
-    renderBitcoinObservatory(pendingSearch?.scrollAnchor ?? null);
+    const pendingSearch = bitcoinState.pendingHeaderSearch;
+    bitcoinState.pendingHeaderSearch = null;
+    bitcoinState.headerSearchError = 'Unknown block hash';
+    renderBitcoinClient(pendingSearch?.scrollAnchor ?? null);
     return;
   }
 
@@ -940,26 +770,26 @@ function handleBlockHeader(headerJson) {
   const height = Number(blockInfo['block-height']);
   const header = normalizeBlockHeader(blockInfo, blockHeader);
 
-  observatoryState.headers.set(header.hash, header);
-  observatoryState.headerHashesByHeight.set(height, header.hash);
-  observatoryState.pendingHeaderHeights.delete(height);
+  bitcoinState.headers.set(header.hash, header);
+  bitcoinState.headerHashesByHeight.set(height, header.hash);
+  bitcoinState.pendingHeaderHeights.delete(height);
 
-  const pendingSearch = observatoryState.pendingHeaderSearch;
+  const pendingSearch = bitcoinState.pendingHeaderSearch;
   const resolvesSearch = pendingSearch && (
     (pendingSearch.type === 'height' && pendingSearch.value === height) ||
     (pendingSearch.type === 'hash' && pendingSearch.value === header.hash)
   );
 
   if (resolvesSearch) {
-    observatoryState.pendingHeaderSearch = null;
-    observatoryState.headerSearchQuery = '';
-    observatoryState.headerSearchError = null;
+    bitcoinState.pendingHeaderSearch = null;
+    bitcoinState.headerSearchQuery = '';
+    bitcoinState.headerSearchError = null;
     setSelectedBlock(header);
     centerHeaderWindow(height);
     return;
   }
 
-  if (headerWindowHasHeight(height)) renderBitcoinObservatory();
+  if (headerWindowHasHeight(height)) renderBitcoinClient();
 }
 
 async function scryBlockHeader(path) {
@@ -977,17 +807,17 @@ async function scryBlockHeader(path) {
 }
 
 function handleHeaderScryError(type, value) {
-  if (type === 'height') observatoryState.pendingHeaderHeights.delete(value);
+  if (type === 'height') bitcoinState.pendingHeaderHeights.delete(value);
 
-  const pendingSearch = observatoryState.pendingHeaderSearch;
+  const pendingSearch = bitcoinState.pendingHeaderSearch;
   const failedSearch = pendingSearch &&
     pendingSearch.type === type &&
     pendingSearch.value === value;
   if (!failedSearch) return;
 
-  observatoryState.pendingHeaderSearch = null;
-  observatoryState.headerSearchError = 'Unable to load block header';
-  renderBitcoinObservatory(pendingSearch.scrollAnchor ?? null);
+  bitcoinState.pendingHeaderSearch = null;
+  bitcoinState.headerSearchError = 'Unable to load block header';
+  renderBitcoinClient(pendingSearch.scrollAnchor ?? null);
 }
 
 async function scryBlockHeaderByHeight(height) {
@@ -1021,10 +851,10 @@ async function scryBlockHeaderByHash(blockHash) {
 function requestFilterHeaderByHeight(height) {
   if (!Number.isSafeInteger(height) || height < 0) return;
 
-  observatoryState.pendingFilterHeaderHeights.add(height);
-  const bestFilterHeader = observatoryState.bestFilterHeader;
+  bitcoinState.pendingFilterHeaderHeights.add(height);
+  const bestFilterHeader = bitcoinState.bestFilterHeader;
   if (!bestFilterHeader || height > bestFilterHeader.height ||
-      observatoryState.filterHeaderHeightsInFlight.has(height)) {
+      bitcoinState.filterHeaderHeightsInFlight.has(height)) {
     return;
   }
 
@@ -1032,13 +862,13 @@ function requestFilterHeaderByHeight(height) {
 }
 
 function requestPendingFilterHeaders() {
-  for (const height of observatoryState.pendingFilterHeaderHeights) {
+  for (const height of bitcoinState.pendingFilterHeaderHeights) {
     requestFilterHeaderByHeight(height);
   }
 }
 
 async function scryFilterHeaderByHeight(height) {
-  observatoryState.filterHeaderHeightsInFlight.add(height);
+  bitcoinState.filterHeaderHeightsInFlight.add(height);
   try {
     const hoonHeight = formatHoonDecimal(height);
     const response = await fetch(
@@ -1056,22 +886,22 @@ async function scryFilterHeaderByHeight(height) {
       throw new Error('Unexpected filter header scry response');
     }
 
-    observatoryState.filterHeadersByHeight.set(height, filterHeader);
-    observatoryState.pendingFilterHeaderHeights.delete(height);
+    bitcoinState.filterHeadersByHeight.set(height, filterHeader);
+    bitcoinState.pendingFilterHeaderHeights.delete(height);
     updateFilterHeaderLine(height);
   } catch {
     // Keep the height pending for the next filter tip poll or header request.
   } finally {
-    observatoryState.filterHeaderHeightsInFlight.delete(height);
+    bitcoinState.filterHeaderHeightsInFlight.delete(height);
   }
 }
 
 function requestHeaderRange(lowestHeight, highestHeight, force = false) {
   for (let height = highestHeight; height >= lowestHeight; height--) {
-    if (observatoryState.pendingHeaderHeights.has(height)) continue;
-    if (!force && getHeaderByHeight(observatoryState, height)) continue;
+    if (bitcoinState.pendingHeaderHeights.has(height)) continue;
+    if (!force && getHeaderByHeight(bitcoinState, height)) continue;
 
-    observatoryState.pendingHeaderHeights.add(height);
+    bitcoinState.pendingHeaderHeights.add(height);
     scryBlockHeaderByHeight(height);
   }
 }
@@ -1080,16 +910,16 @@ function setHeaderWindow(
   headerWindow,
   scrollAnchor = captureHeaderScrollAnchor()
 ) {
-  observatoryState.headerWindow = headerWindow;
+  bitcoinState.headerWindow = headerWindow;
   requestHeaderRange(
     headerWindow.lowestHeight,
     headerWindow.highestHeight
   );
-  renderBitcoinObservatory(scrollAnchor);
+  renderBitcoinClient(scrollAnchor);
 }
 
 function headerWindowHasHeight(height) {
-  const headerWindow = observatoryState.headerWindow;
+  const headerWindow = bitcoinState.headerWindow;
   return headerWindow &&
     height >= headerWindow.lowestHeight &&
     height <= headerWindow.highestHeight;
@@ -1103,14 +933,14 @@ function getHeaderByHeight(state, height) {
 function centerHeaderWindow(height) {
   const headersBeforeTarget = Math.floor(headerBatchSize / 2);
   let highestHeight = Math.min(
-    observatoryState.bestBlock.height,
+    bitcoinState.bestBlock.height,
     height + headersBeforeTarget
   );
   let lowestHeight = Math.max(0, highestHeight - headerBatchSize + 1);
 
   if (highestHeight - lowestHeight + 1 < headerBatchSize) {
     highestHeight = Math.min(
-      observatoryState.bestBlock.height,
+      bitcoinState.bestBlock.height,
       lowestHeight + headerBatchSize - 1
     );
   }
@@ -1132,7 +962,7 @@ function centerHeaderCard(height) {
 }
 
 function showHeaderSearchError(message) {
-  observatoryState.headerSearchError = message;
+  bitcoinState.headerSearchError = message;
 
   const input = document.querySelector('.block-search');
   const error = document.querySelector('.block-search-error');
@@ -1144,10 +974,10 @@ function handleHeaderSearch(event) {
   event.preventDefault();
 
   const query = event.currentTarget.elements['block-search'].value.trim();
-  observatoryState.headerSearchQuery = query;
-  observatoryState.headerSearchError = null;
+  bitcoinState.headerSearchQuery = query;
+  bitcoinState.headerSearchError = null;
 
-  if (!observatoryState.bestBlock) {
+  if (!bitcoinState.bestBlock) {
     showHeaderSearchError('Waiting for the best block');
     return;
   }
@@ -1173,7 +1003,7 @@ function handleHeaderSearch(event) {
       showHeaderSearchError('Block height is too large');
       return;
     }
-    if (value > observatoryState.bestBlock.height) {
+    if (value > bitcoinState.bestBlock.height) {
       showHeaderSearchError('Block height is above the best block');
       return;
     }
@@ -1184,22 +1014,22 @@ function handleHeaderSearch(event) {
   }
 
   const header = type === 'hash'
-    ? observatoryState.headers.get(value)
-    : getHeaderByHeight(observatoryState, value);
+    ? bitcoinState.headers.get(value)
+    : getHeaderByHeight(bitcoinState, value);
 
   if (header) {
-    observatoryState.headerSearchQuery = '';
+    bitcoinState.headerSearchQuery = '';
     setSelectedBlock(header);
     centerHeaderWindow(header.height);
     return;
   }
 
-  observatoryState.pendingHeaderSearch = {
+  bitcoinState.pendingHeaderSearch = {
     type,
     value,
     scrollAnchor: captureHeaderScrollAnchor()
   };
-  renderBitcoinObservatory(null);
+  renderBitcoinClient(null);
 
   if (type === 'height') {
     requestHeaderRange(value, value);
@@ -1227,19 +1057,19 @@ function handleBlock(blockJson) {
   const block = blockJson.block;
   const height = Number(blockInfo['block-height']);
 
-  observatoryState.blocks.set(blockInfo['block-hash'], {
+  bitcoinState.blocks.set(blockInfo['block-hash'], {
     height,
     hash: blockInfo['block-hash'],
     transactions: block.txs
   });
-  observatoryState.pendingBlocks.delete(blockInfo['block-hash']);
+  bitcoinState.pendingBlocks.delete(blockInfo['block-hash']);
 
   if (getSelectedBlock()?.hash === blockInfo['block-hash']) {
-    renderBitcoinObservatory();
+    renderBitcoinClient();
   }
 }
 
-function getSelectedBlock(state = observatoryState) {
+function getSelectedBlock(state = bitcoinState) {
   return state.selectedTab.type === 'block'
     ? state.openBlocks.get(state.selectedTab.hash) ?? null
     : null;
@@ -1247,19 +1077,19 @@ function getSelectedBlock(state = observatoryState) {
 
 function selectBlock(header) {
   setSelectedBlock(header);
-  renderBitcoinObservatory();
+  renderBitcoinClient();
 }
 
 function setSelectedBlock(header) {
-  observatoryState.openBlocks.set(header.hash, header);
-  observatoryState.selectedTab = { type: 'block', hash: header.hash };
-  if (!observatoryState.blockTransactionPages.has(header.hash)) {
-    observatoryState.blockTransactionPages.set(header.hash, 0);
+  bitcoinState.openBlocks.set(header.hash, header);
+  bitcoinState.selectedTab = { type: 'block', hash: header.hash };
+  if (!bitcoinState.blockTransactionPages.has(header.hash)) {
+    bitcoinState.blockTransactionPages.set(header.hash, 0);
   }
 
-  if (!observatoryState.blocks.has(header.hash) &&
-      !observatoryState.pendingBlocks.has(header.hash)) {
-    observatoryState.pendingBlocks.add(header.hash);
+  if (!bitcoinState.blocks.has(header.hash) &&
+      !bitcoinState.pendingBlocks.has(header.hash)) {
+    bitcoinState.pendingBlocks.add(header.hash);
     const hoonHeight = formatHoonDecimal(header.height);
     sendActions([makeSubscribe(`/block/height/${hoonHeight}`)]);
   }
@@ -1320,10 +1150,10 @@ function restoreHeaderScrollAnchor(scrollAnchor) {
 }
 
 function navigateHeaderWindow(direction, row) {
-  if (observatoryState.pendingHeaderHeights.size > 0) return;
+  if (bitcoinState.pendingHeaderHeights.size > 0) return;
 
-  const currentWindow = observatoryState.headerWindow;
-  if (!currentWindow || !observatoryState.bestBlock) return;
+  const currentWindow = bitcoinState.headerWindow;
+  if (!currentWindow || !bitcoinState.bestBlock) return;
 
   let highestHeight = currentWindow.highestHeight;
   let lowestHeight = currentWindow.lowestHeight;
@@ -1335,9 +1165,9 @@ function navigateHeaderWindow(direction, row) {
     const excessHeaders = highestHeight - lowestHeight + 1 - headerWindowSize;
     if (excessHeaders > 0) highestHeight -= excessHeaders;
   } else {
-    if (highestHeight >= observatoryState.bestBlock.height) return;
+    if (highestHeight >= bitcoinState.bestBlock.height) return;
     highestHeight = Math.min(
-      observatoryState.bestBlock.height,
+      bitcoinState.bestBlock.height,
       highestHeight + headerBatchSize
     );
 
@@ -1352,7 +1182,7 @@ function navigateHeaderWindow(direction, row) {
 }
 
 function scheduleViewedHeaderUpdate() {
-  if (!isNetworkPageVisible('bitcoin')) return;
+  if (!isBitcoinVisible()) return;
   if (headerViewedFrame !== null) return;
   headerViewedFrame = requestAnimationFrame(() => {
     headerViewedFrame = null;
@@ -1361,14 +1191,14 @@ function scheduleViewedHeaderUpdate() {
 }
 
 function updateViewedHeaderHeight() {
-  if (!isNetworkPageVisible('bitcoin')) return;
+  if (!isBitcoinVisible()) return;
   const row = document.querySelector('.block-header-row');
   if (!row || row.clientWidth === 0) return;
   const bounds = row.getBoundingClientRect();
   const left = bounds.left + row.clientLeft;
   const right = left + row.clientWidth;
   const cards = Array.from(row.querySelectorAll('[data-block-hash][data-block-height]'));
-  let highest = observatoryState.highestViewedHeaderHeight ?? -1;
+  let highest = bitcoinState.highestViewedHeaderHeight ?? -1;
   // Read positions before changing classes to avoid repeated layout work.
   for (const card of cards) {
     const edge = card.getBoundingClientRect().left;
@@ -1376,7 +1206,7 @@ function updateViewedHeaderHeight() {
       highest = Math.max(highest, Number(card.dataset.blockHeight));
     }
   }
-  if (highest >= 0) observatoryState.highestViewedHeaderHeight = highest;
+  if (highest >= 0) bitcoinState.highestViewedHeaderHeight = highest;
   for (const card of cards) {
     card.classList.toggle('block-header-card--new', Number(card.dataset.blockHeight) > highest);
   }
@@ -1385,10 +1215,11 @@ function updateViewedHeaderHeight() {
 addEventListener('resize', scheduleViewedHeaderUpdate);
 
 function handleHeaderPanelScroll(row) {
+  if (!isBitcoinVisible()) return;
   scheduleViewedHeaderUpdate();
   if (suppressHeaderScroll ||
-      observatoryState.pendingHeaderSearch ||
-      observatoryState.pendingHeaderHeights.size > 0) return;
+      bitcoinState.pendingHeaderSearch ||
+      bitcoinState.pendingHeaderHeights.size > 0) return;
 
   const threshold = Math.min(240, row.clientWidth * 0.3);
   const isNearOlderEdge = row.scrollLeft + row.clientWidth >=
@@ -1403,8 +1234,8 @@ function handleHeaderPanelScroll(row) {
 }
 
 function updateBestBlockButtonVisibility(row, button) {
-  const bestBlock = observatoryState.bestBlock;
-  if (!bestBlock || observatoryState.pendingHeaderSearch) {
+  const bestBlock = bitcoinState.bestBlock;
+  if (!bestBlock || bitcoinState.pendingHeaderSearch) {
     button.hidden = true;
     return;
   }
@@ -1431,31 +1262,31 @@ function scrollHeaderRowToStart() {
 }
 
 function selectBestBlock() {
-  const bestBlock = observatoryState.bestBlock;
+  const bestBlock = bitcoinState.bestBlock;
   if (!bestBlock) return;
 
   const indexedHeader = getHeaderByHeight(
-    observatoryState,
+    bitcoinState,
     bestBlock.height
   );
-  const header = observatoryState.headers.get(bestBlock.hash) ??
+  const header = bitcoinState.headers.get(bestBlock.hash) ??
     (indexedHeader?.hash === bestBlock.hash ? indexedHeader : null);
 
   if (!header) {
-    observatoryState.pendingHeaderSearch = {
+    bitcoinState.pendingHeaderSearch = {
       type: 'height',
       value: bestBlock.height,
       scrollAnchor: captureHeaderScrollAnchor()
     };
-    renderBitcoinObservatory(null);
+    renderBitcoinClient(null);
     requestHeaderRange(bestBlock.height, bestBlock.height);
     return;
   }
 
   setSelectedBlock(header);
 
-  if (observatoryState.headerWindow?.highestHeight === bestBlock.height) {
-    renderBitcoinObservatory(null);
+  if (bitcoinState.headerWindow?.highestHeight === bestBlock.height) {
+    renderBitcoinClient(null);
     scrollHeaderRowToStart();
   } else {
     centerHeaderWindow(bestBlock.height);
@@ -1529,9 +1360,9 @@ function earthAddressJson(address) {
 }
 
 async function disconnectPeer(peer) {
-  if (observatoryState.pendingPeerDisconnects.has(peer.key)) return;
+  if (bitcoinState.pendingPeerDisconnects.has(peer.key)) return;
 
-  const ban = observatoryState.peerBanForms.get(peer.key);
+  const ban = bitcoinState.peerBanForms.get(peer.key);
   const isBanning = ban?.enabled === true;
   let action = 'disconnect-peer';
   let payload = earthAddressJson(peer.address);
@@ -1542,7 +1373,7 @@ async function disconnectPeer(peer) {
       : new Date(ban.expiration).getTime() - Date.now();
     if (expiration !== null && (!Number.isSafeInteger(expiration) || expiration <= 0)) {
       ban.error = 'Invalid time.';
-      renderBitcoinObservatory();
+      renderBitcoinClient();
       return;
     }
     action = 'ban-peer';
@@ -1554,8 +1385,8 @@ async function disconnectPeer(peer) {
     };
   }
 
-  observatoryState.pendingPeerDisconnects.add(peer.key);
-  renderBitcoinObservatory();
+  bitcoinState.pendingPeerDisconnects.add(peer.key);
+  renderBitcoinClient();
 
   try {
     const response = await sendActions([
@@ -1566,9 +1397,9 @@ async function disconnectPeer(peer) {
     }
   } catch (error) {
     console.error(error);
-    observatoryState.pendingPeerDisconnects.delete(peer.key);
+    bitcoinState.pendingPeerDisconnects.delete(peer.key);
     if (isBanning) ban.error = 'Unable to ban peer. Please try again.';
-    renderBitcoinObservatory();
+    renderBitcoinClient();
   }
 }
 
@@ -1589,56 +1420,24 @@ function makeChannelDelete() {
   };
 }
 
-function isNetworkPageVisible(page) {
-  return observatoryState.activeView === 'observatory' && observatoryState.networkPage === page;
+function isBitcoinVisible() {
+  const { activeView, activeNetwork } = document.body.dataset;
+  return activeView === 'observatory' && activeNetwork === 'bitcoin';
 }
 
-function renderObservatoryIdentity() {
-  const name = document.getElementById('observatory-name');
-  if (!name) return;
-  const patp = observatoryState.observatoryOur?.patp ?? (our ? `~${our.replace(/^~/, '')}` : '');
-  name.textContent = patp ? formatCometName(patp, observatoryState) : 'Loading identity…';
-  if (patp) document.title = name.textContent;
-}
-
-// Background Bitcoin scries/subscriptions keep caches current without
-// rebuilding the Urbit page.  Observatory updates follow the same rule.
-function renderBitcoinObservatory(...args) {
-  if (isNetworkPageVisible('bitcoin')) renderObservatory(...args);
-}
-
-function renderUrbitObservatory(...args) {
-  if (isNetworkPageVisible('urbit')) renderObservatory(...args);
-}
-
-function renderObservatory(scrollAnchor = captureHeaderScrollAnchor()) {
-  renderObservatoryIdentity();
-  if (observatoryState.activeView !== 'observatory') return;
-  const root = document.getElementById('observatory-root');
+function renderBitcoinClient(scrollAnchor = captureHeaderScrollAnchor()) {
+  if (!isBitcoinVisible()) return;
+  const root = document.getElementById('bitcoin-client-root');
   if (!root) return;
   captureMempoolScrollPosition();
-  const hadCometGraph = Boolean(document.querySelector('.comet-network'));
   const nextRoot = element('div', {
-    key: 'observatory-root',
-    attributes: { id: 'observatory-root' }
-  }, [ObservatoryApp(observatoryState)]);
+    key: 'bitcoin-client-root',
+    attributes: { id: 'bitcoin-client-root' }
+  }, [BitcoinNetworkPage(bitcoinState)]);
   reconcileNode(root, nextRoot);
 
   restoreHeaderScrollAnchor(scrollAnchor);
   positionMempoolSpectrogram();
-  // Start near the default selection, but preserve the user's pan position
-  // on subsequent selections and asynchronous peer-data updates.
-  if (!hadCometGraph) {
-    const viewport = document.querySelector('.comet-network');
-    const selected = viewport?.querySelector('.comet-network__node--selected');
-    if (viewport && observatoryState.cometGraphScroll) {
-      viewport.scrollLeft = observatoryState.cometGraphScroll.left;
-      viewport.scrollTop = observatoryState.cometGraphScroll.top;
-    } else if (selected) {
-      viewport.scrollLeft = selected.offsetLeft - viewport.clientWidth / 2;
-      viewport.scrollTop = selected.offsetTop - viewport.clientHeight / 2;
-    }
-  }
 }
 
 const renderEventListeners = Symbol('renderEventListeners');
@@ -1805,7 +1604,7 @@ function reconcileNode(currentNode, nextNode) {
 }
 
 function updateFilterHeaderLine(height) {
-  if (!isNetworkPageVisible('bitcoin')) return;
+  if (!isBitcoinVisible()) return;
   const card = document.querySelector(
     `.block-header-card[data-block-height="${height}"]`
   );
@@ -1816,7 +1615,7 @@ function updateFilterHeaderLine(height) {
 }
 
 function FilterHeaderLine(height, cardKey) {
-  const filterHeader = observatoryState.filterHeadersByHeight.get(height);
+  const filterHeader = bitcoinState.filterHeadersByHeight.get(height);
   return filterHeader
     ? element('p', {
       key: `${cardKey}:filter-header`,
@@ -1856,7 +1655,7 @@ function BlockHeaderCard(header, selectedBlock) {
 
   const isSelected = selectedBlock?.height === header.height &&
     selectedBlock.hash === header.hash;
-  const isNew = header.height > (observatoryState.highestViewedHeaderHeight ?? -1);
+  const isNew = header.height > (bitcoinState.highestViewedHeaderHeight ?? -1);
   const cardKey = `block-header:${header.hash}`;
   const card = element('article', {
     key: cardKey,
@@ -1904,10 +1703,10 @@ function BlockHeaderCard(header, selectedBlock) {
 }
 
 function StatusModule() {
-  const networkConnected = hasNetworkConnection(observatoryState);
+  const networkConnected = hasNetworkConnection(bitcoinState);
   const syncStatus = !networkConnected
     ? 'unsynced'
-    : observatoryState.isSynced ? 'synced' : 'syncing';
+    : bitcoinState.isSynced ? 'synced' : 'syncing';
   const syncStatusLabel = syncStatus.charAt(0).toUpperCase() +
     syncStatus.slice(1);
   return element('div', {
@@ -1918,7 +1717,7 @@ function StatusModule() {
       'aria-live': 'polite'
     }
   }, [
-    ...(observatoryState.shipReconnecting ? [element('span', {
+    ...(bitcoinState.shipReconnecting ? [element('span', {
       key: 'status-module:reconnecting',
       className: 'status-module__item status-module__item--reconnecting',
       text: 'Reconnecting to ship'
@@ -1927,8 +1726,8 @@ function StatusModule() {
       className: `status-module__item status-module__item--network-${
         networkConnected ? 'connected' : 'disconnected'
       }`,
-      text: observatoryState.network
-        ? `Bitcoin ${formatNetworkName(observatoryState.network)}`
+      text: bitcoinState.network
+        ? `Bitcoin ${formatNetworkName(bitcoinState.network)}`
         : 'Bitcoin Network'
     }),
     element('span', {
@@ -1946,19 +1745,19 @@ function BlockHeaderPanel(headers, selectedBlock) {
     attributes: {
       type: 'search',
       name: 'block-search',
-      value: observatoryState.headerSearchQuery,
+      value: bitcoinState.headerSearchQuery,
       placeholder: 'Search by block height or block hash',
       'aria-label': 'Search by block height or block hash',
       'aria-describedby': 'block-search-error',
-      'aria-invalid': observatoryState.headerSearchError ? 'true' : 'false',
+      'aria-invalid': bitcoinState.headerSearchError ? 'true' : 'false',
       autocomplete: 'off',
       spellcheck: 'false',
-      ...(observatoryState.pendingHeaderSearch ? { disabled: '' } : {})
+      ...(bitcoinState.pendingHeaderSearch ? { disabled: '' } : {})
     }
   });
   listen(searchInput, 'input', (event) => {
-    observatoryState.headerSearchQuery = event.currentTarget.value;
-    observatoryState.headerSearchError = null;
+    bitcoinState.headerSearchQuery = event.currentTarget.value;
+    bitcoinState.headerSearchError = null;
     event.currentTarget.setAttribute('aria-invalid', 'false');
     const error = document.getElementById('block-search-error');
     if (error) error.textContent = '';
@@ -1973,7 +1772,7 @@ function BlockHeaderPanel(headers, selectedBlock) {
     element('span', {
       key: 'block-search-error',
       className: 'block-search-error',
-      text: observatoryState.headerSearchError ?? '',
+      text: bitcoinState.headerSearchError ?? '',
       attributes: {
         id: 'block-search-error',
         'aria-live': 'polite'
@@ -1995,8 +1794,8 @@ function BlockHeaderPanel(headers, selectedBlock) {
     className: 'block-header-tip-button',
     attributes: {
       type: 'button',
-      'aria-label': observatoryState.bestBlock
-        ? `Jump to best block ${observatoryState.bestBlock.height}`
+      'aria-label': bitcoinState.bestBlock
+        ? `Jump to best block ${bitcoinState.bestBlock.height}`
         : 'Jump to the best block',
       title: 'Jump to the best block',
       hidden: ''
@@ -2011,8 +1810,8 @@ function BlockHeaderPanel(headers, selectedBlock) {
     element('span', {
       key: 'best-block-button:height',
       className: 'block-header-tip-button__height',
-      text: observatoryState.bestBlock
-        ? Number(observatoryState.bestBlock.height).toLocaleString()
+      text: bitcoinState.bestBlock
+        ? Number(bitcoinState.bestBlock.height).toLocaleString()
         : '—'
     })
   ]);
@@ -2255,10 +2054,10 @@ function TransactionCard(transaction, index, blockHash) {
 function changeTransactionPage(page, pageCount) {
   const block = getSelectedBlock();
   if (!block) return;
-  observatoryState.blockTransactionPages.set(
+  bitcoinState.blockTransactionPages.set(
     block.hash, Math.max(0, Math.min(page, pageCount - 1))
   );
-  renderBitcoinObservatory();
+  renderBitcoinClient();
 }
 
 function TransactionPaginationButton(key, label, text, disabled, onClick) {
@@ -2557,7 +2356,7 @@ function PeerDetailField(peerRenderKey, field, label, value) {
 }
 
 function BanControls(peer, actionButton, {
-  drafts = observatoryState.peerBanForms, prefix = 'peer', label = 'Ban peer',
+  drafts = bitcoinState.peerBanForms, prefix = 'peer', label = 'Ban peer',
   alwaysVisible = false
 } = {}) {
   const formKey = `${prefix}:${peer.key}:ban`;
@@ -2575,7 +2374,7 @@ function BanControls(peer, actionButton, {
     listen(input, 'change', (event) => {
       onChange(event.currentTarget.checked);
       draft.error = null;
-      renderBitcoinObservatory();
+      renderBitcoinClient();
     });
     return element('label', {
       key: `${formKey}:${name}`,
@@ -2644,8 +2443,8 @@ function PeerCard(peer) {
     ...(info.wtxidrelay ? ['WTXID relay'] : [])
   ];
   const peerRenderKey = `peer:${key}`;
-  const isDisconnecting = observatoryState.pendingPeerDisconnects.has(key);
-  const isSettingsOpen = observatoryState.peerSettingsOpen.has(key);
+  const isDisconnecting = bitcoinState.pendingPeerDisconnects.has(key);
+  const isSettingsOpen = bitcoinState.peerSettingsOpen.has(key);
   const disconnectLabel = 'Disconnect';
   const settingsButton = element('button', {
     key: `${peerRenderKey}:settings`,
@@ -2660,9 +2459,9 @@ function PeerCard(peer) {
     }
   });
   listen(settingsButton, 'click', () => {
-    if (observatoryState.peerSettingsOpen.has(key)) observatoryState.peerSettingsOpen.delete(key);
-    else observatoryState.peerSettingsOpen.add(key);
-    renderBitcoinObservatory();
+    if (bitcoinState.peerSettingsOpen.has(key)) bitcoinState.peerSettingsOpen.delete(key);
+    else bitcoinState.peerSettingsOpen.add(key);
+    renderBitcoinClient();
   });
   const disconnectButton = element('button', {
     key: `${peerRenderKey}:disconnect`,
@@ -2787,11 +2586,11 @@ function formatDuration(milliseconds) {
 }
 
 async function connectAddress(entry) {
-  if (observatoryState.pendingPeerConnects.has(entry.key) ||
-      observatoryState.peers?.has(entry.key)) return;
+  if (bitcoinState.pendingPeerConnects.has(entry.key) ||
+      bitcoinState.peers?.has(entry.key)) return;
 
-  observatoryState.pendingPeerConnects.add(entry.key);
-  renderBitcoinObservatory();
+  bitcoinState.pendingPeerConnects.add(entry.key);
+  renderBitcoinClient();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('connect-peer', earthAddressJson(entry.address))
@@ -2802,14 +2601,14 @@ async function connectAddress(entry) {
   } catch (error) {
     console.error(error);
   } finally {
-    observatoryState.pendingPeerConnects.delete(entry.key);
-    renderBitcoinObservatory();
+    bitcoinState.pendingPeerConnects.delete(entry.key);
+    renderBitcoinClient();
   }
 }
 
 async function removeAddress(entry) {
-  if (observatoryState.pendingAddressRemovals.has(entry.key)) return;
-  const ban = observatoryState.addressBanForms.get(entry.key);
+  if (bitcoinState.pendingAddressRemovals.has(entry.key)) return;
+  const ban = bitcoinState.addressBanForms.get(entry.key);
   const isBanning = ban?.enabled === true;
   let action = 'del-address';
   let payload = earthAddressJson(entry.address);
@@ -2820,15 +2619,15 @@ async function removeAddress(entry) {
       : new Date(ban.expiration).getTime() - Date.now();
     if (expiration !== null && (!Number.isSafeInteger(expiration) || expiration <= 0)) {
       ban.error = 'Invalid time.';
-      renderBitcoinObservatory();
+      renderBitcoinClient();
       return;
     }
     action = 'ban-peer';
     payload = { 'earth-address': payload, reason: ban.reason, expiration };
   }
 
-  observatoryState.pendingAddressRemovals.add(entry.key);
-  renderBitcoinObservatory();
+  bitcoinState.pendingAddressRemovals.add(entry.key);
+  renderBitcoinClient();
   try {
     const response = await sendActions([makeBitcoinClientAction(action, payload)]);
     if (!response.ok) {
@@ -2838,8 +2637,8 @@ async function removeAddress(entry) {
     console.error(error);
     if (isBanning) ban.error = 'Unable to ban address. Please try again.';
   } finally {
-    observatoryState.pendingAddressRemovals.delete(entry.key);
-    renderBitcoinObservatory();
+    bitcoinState.pendingAddressRemovals.delete(entry.key);
+    renderBitcoinClient();
   }
 }
 
@@ -2849,7 +2648,7 @@ function AddressCard(entry, peer = null) {
   const { key, address, info } = entry;
   const rowKey = `address:${key}`;
   const rank = info['address-rank'] ?? 'unknown';
-  const isSettingsOpen = observatoryState.addressSettingsOpen.has(key);
+  const isSettingsOpen = bitcoinState.addressSettingsOpen.has(key);
   const settingsButton = element('button', {
     key: `${rowKey}:settings`,
     className: 'peer-card__settings address-row__settings',
@@ -2860,11 +2659,11 @@ function AddressCard(entry, peer = null) {
     }
   });
   listen(settingsButton, 'click', () => {
-    if (observatoryState.addressSettingsOpen.has(key)) observatoryState.addressSettingsOpen.delete(key);
-    else observatoryState.addressSettingsOpen.add(key);
-    renderBitcoinObservatory();
+    if (bitcoinState.addressSettingsOpen.has(key)) bitcoinState.addressSettingsOpen.delete(key);
+    else bitcoinState.addressSettingsOpen.add(key);
+    renderBitcoinClient();
   });
-  const isConnecting = observatoryState.pendingPeerConnects.has(key);
+  const isConnecting = bitcoinState.pendingPeerConnects.has(key);
   const connectButton = element('button', {
     key: `${rowKey}:connect`, className: 'peer-card__disconnect address-row__connect',
     text: isConnecting ? 'Connecting…' : 'Connect',
@@ -2875,7 +2674,7 @@ function AddressCard(entry, peer = null) {
     }
   });
   listen(connectButton, 'click', () => connectAddress(entry));
-  const isRemoving = observatoryState.pendingAddressRemovals.has(key);
+  const isRemoving = bitcoinState.pendingAddressRemovals.has(key);
   const removeButton = element('button', {
     key: `${rowKey}:remove`, className: 'address-row__ban-button',
     text: isRemoving ? 'Removing…' : 'Remove',
@@ -2916,7 +2715,7 @@ function AddressCard(entry, peer = null) {
     isSettingsOpen && element('div', {
       key: `${rowKey}:settings-controls`, className: 'address-row__controls'
     }, [BanControls(entry, removeButton, {
-      drafts: observatoryState.addressBanForms, prefix: 'address', label: 'Ban address'
+      drafts: bitcoinState.addressBanForms, prefix: 'address', label: 'Ban address'
     })]),
     isSettingsOpen && !isConnected && connectButton,
     settingsButton
@@ -2924,9 +2723,9 @@ function AddressCard(entry, peer = null) {
 }
 
 async function unbanPeer(entry) {
-  if (observatoryState.pendingPeerUnbans.has(entry.key)) return;
-  observatoryState.pendingPeerUnbans.add(entry.key);
-  renderBitcoinObservatory();
+  if (bitcoinState.pendingPeerUnbans.has(entry.key)) return;
+  bitcoinState.pendingPeerUnbans.add(entry.key);
+  renderBitcoinClient();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('unban-peer', earthAddressJson(entry.address))
@@ -2936,16 +2735,16 @@ async function unbanPeer(entry) {
     }
   } catch (error) {
     console.error(error);
-    observatoryState.pendingPeerUnbans.delete(entry.key);
-    renderBitcoinObservatory();
+    bitcoinState.pendingPeerUnbans.delete(entry.key);
+    renderBitcoinClient();
   }
 }
 
 function BlacklistCard(entry) {
   const { key, address, info } = entry;
   const rowKey = `blacklist:${key}`;
-  const isSettingsOpen = observatoryState.blacklistSettingsOpen.has(key);
-  const isUnbanning = observatoryState.pendingPeerUnbans.has(key);
+  const isSettingsOpen = bitcoinState.blacklistSettingsOpen.has(key);
+  const isUnbanning = bitcoinState.pendingPeerUnbans.has(key);
   const unbanButton = element('button', {
     key: `${rowKey}:unban`, className: 'peer-card__disconnect blacklist-row__unban',
     text: isUnbanning ? 'Unbanning…' : 'Unban',
@@ -2965,9 +2764,9 @@ function BlacklistCard(entry) {
     }
   });
   listen(settingsButton, 'click', () => {
-    if (observatoryState.blacklistSettingsOpen.has(key)) observatoryState.blacklistSettingsOpen.delete(key);
-    else observatoryState.blacklistSettingsOpen.add(key);
-    renderBitcoinObservatory();
+    if (bitcoinState.blacklistSettingsOpen.has(key)) bitcoinState.blacklistSettingsOpen.delete(key);
+    else bitcoinState.blacklistSettingsOpen.add(key);
+    renderBitcoinClient();
   });
   const duration = info.expiration === null || info.expiration === undefined
     ? 'Permanent'
@@ -2999,9 +2798,9 @@ function BlacklistCard(entry) {
 }
 
 function selectPeerPanelTab(tab, focus = false) {
-  if (observatoryState.selectedTab.type === tab) return;
-  observatoryState.selectedTab = { type: tab };
-  renderBitcoinObservatory();
+  if (bitcoinState.selectedTab.type === tab) return;
+  bitcoinState.selectedTab = { type: tab };
+  renderBitcoinClient();
   if (focus) {
     requestAnimationFrame(() => {
       document.getElementById(`peers-panel-tab-${tab}`)?.focus();
@@ -3010,7 +2809,7 @@ function selectPeerPanelTab(tab, focus = false) {
 }
 
 function PeerPanelTab(tab, label) {
-  const isSelected = observatoryState.selectedTab.type === tab;
+  const isSelected = bitcoinState.selectedTab.type === tab;
   const button = element('button', {
     key: `peers-panel:tab:${tab}`,
     className: `peers-panel__tab${
@@ -3067,11 +2866,11 @@ function PeerPanelEmpty(tab, source, emptyText) {
 }
 
 function changePeerPanelPage(tab, page, pageCount) {
-  observatoryState[peerPageStateKey(tab)] = Math.max(
+  bitcoinState[peerPageStateKey(tab)] = Math.max(
     0,
     Math.min(page, pageCount - 1)
   );
-  renderBitcoinObservatory();
+  renderBitcoinClient();
 }
 
 function peerPageStateKey(tab) {
@@ -3080,8 +2879,8 @@ function peerPageStateKey(tab) {
 
 function PeerPanelPage(tab, entries, renderEntry) {
   const pageCount = Math.max(1, Math.ceil(entries.length / peerPanelBatchSize));
-  const page = Math.min(observatoryState[peerPageStateKey(tab)], pageCount - 1);
-  observatoryState[peerPageStateKey(tab)] = page;
+  const page = Math.min(bitcoinState[peerPageStateKey(tab)], pageCount - 1);
+  bitcoinState[peerPageStateKey(tab)] = page;
   const firstEntry = page * peerPanelBatchSize;
   const visibleEntries = entries.slice(
     firstEntry,
@@ -3168,42 +2967,42 @@ function parsePeerIp(value) {
 }
 
 async function submitPeerConnect() {
-  if (observatoryState.peerConnectPending) return;
-  observatoryState.peerConnectError = null;
+  if (bitcoinState.peerConnectPending) return;
+  bitcoinState.peerConnectError = null;
   let address;
   try {
-    address = parsePeerIp(observatoryState.peerConnectAddress);
-    const port = observatoryState.peerConnectPort.trim();
+    address = parsePeerIp(bitcoinState.peerConnectAddress);
+    const port = bitcoinState.peerConnectPort.trim();
     if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
       throw new Error('Enter a port between 1 and 65535.');
     }
     address.port = Number(port);
   } catch (error) {
-    observatoryState.peerConnectError = error.message;
-    renderBitcoinObservatory();
+    bitcoinState.peerConnectError = error.message;
+    renderBitcoinClient();
     return;
   }
   const key = peerKey(address);
-  if (observatoryState.peers?.has(key) || observatoryState.pendingPeerConnects.has(key)) {
-    observatoryState.peerConnectError = 'Already connected or connecting to this address.';
-    renderBitcoinObservatory();
+  if (bitcoinState.peers?.has(key) || bitcoinState.pendingPeerConnects.has(key)) {
+    bitcoinState.peerConnectError = 'Already connected or connecting to this address.';
+    renderBitcoinClient();
     return;
   }
 
-  observatoryState.peerConnectPending = true;
-  observatoryState.pendingPeerConnects.add(key);
-  renderBitcoinObservatory();
+  bitcoinState.peerConnectPending = true;
+  bitcoinState.pendingPeerConnects.add(key);
+  renderBitcoinClient();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('connect-peer', address)
     ]);
     if (!response.ok) throw new Error('Unable to connect to peer. Please try again.');
   } catch (error) {
-    observatoryState.peerConnectError = error.message;
+    bitcoinState.peerConnectError = error.message;
   } finally {
-    observatoryState.peerConnectPending = false;
-    observatoryState.pendingPeerConnects.delete(key);
-    renderBitcoinObservatory();
+    bitcoinState.peerConnectPending = false;
+    bitcoinState.pendingPeerConnects.delete(key);
+    renderBitcoinClient();
   }
 }
 
@@ -3213,7 +3012,7 @@ function PeerConnectForm() {
     className: 'peer-connect-form__address',
     attributes: {
       type: 'text', placeholder: 'Address', 'aria-label': 'Peer address',
-      value: observatoryState.peerConnectAddress
+      value: bitcoinState.peerConnectAddress
     }
   });
   const port = element('input', {
@@ -3221,24 +3020,24 @@ function PeerConnectForm() {
     className: 'peer-connect-form__port',
     attributes: {
       type: 'text', inputmode: 'numeric', placeholder: 'Port', 'aria-label': 'Peer port',
-      value: observatoryState.peerConnectPort
+      value: bitcoinState.peerConnectPort
     }
   });
-  listen(address, 'input', (event) => { observatoryState.peerConnectAddress = event.currentTarget.value; });
-  listen(port, 'input', (event) => { observatoryState.peerConnectPort = event.currentTarget.value; });
+  listen(address, 'input', (event) => { bitcoinState.peerConnectAddress = event.currentTarget.value; });
+  listen(port, 'input', (event) => { bitcoinState.peerConnectPort = event.currentTarget.value; });
   const form = element('form', {
     key: 'peer-connect', className: 'peer-connect-form',
     attributes: { 'aria-label': 'Connect to a peer' }
   }, [address, port, element('button', {
     key: 'peer-connect:button', className: 'peer-card__disconnect',
-    text: observatoryState.peerConnectPending ? 'Connecting…' : 'Connect',
+    text: bitcoinState.peerConnectPending ? 'Connecting…' : 'Connect',
     attributes: {
       type: 'submit',
-      ...(observatoryState.peerConnectPending ? { disabled: '', 'aria-busy': 'true' } : {})
+      ...(bitcoinState.peerConnectPending ? { disabled: '', 'aria-busy': 'true' } : {})
     }
-  }), observatoryState.peerConnectError && element('span', {
+  }), bitcoinState.peerConnectError && element('span', {
     key: 'peer-connect:error', className: 'peer-connect-form__error',
-    text: observatoryState.peerConnectError, attributes: { role: 'alert' }
+    text: bitcoinState.peerConnectError, attributes: { role: 'alert' }
   })]);
   listen(form, 'submit', (event) => {
     event.preventDefault();
@@ -3406,27 +3205,27 @@ function BlockDataPanel(block, blockData, transactionPage, bestBlock) {
 }
 
 function closeBlockTab(hash) {
-  const hashes = Array.from(observatoryState.openBlocks.keys());
+  const hashes = Array.from(bitcoinState.openBlocks.keys());
   const index = hashes.indexOf(hash);
   if (index < 0) return;
 
   const nextHash = index === 0 ? hashes[1] : hashes[index - 1];
-  const wasSelected = observatoryState.selectedTab.type === 'block' &&
-    observatoryState.selectedTab.hash === hash;
-  observatoryState.openBlocks.delete(hash);
-  observatoryState.blockTransactionPages.delete(hash);
+  const wasSelected = bitcoinState.selectedTab.type === 'block' &&
+    bitcoinState.selectedTab.hash === hash;
+  bitcoinState.openBlocks.delete(hash);
+  bitcoinState.blockTransactionPages.delete(hash);
   if (wasSelected) {
     if (nextHash) {
-      setSelectedBlock(observatoryState.openBlocks.get(nextHash));
+      setSelectedBlock(bitcoinState.openBlocks.get(nextHash));
     } else {
-      observatoryState.selectedTab = { type: 'config' };
+      bitcoinState.selectedTab = { type: 'config' };
     }
   }
-  renderBitcoinObservatory();
+  renderBitcoinClient();
   document.getElementById(
-    observatoryState.selectedTab.type === 'block'
-      ? `block-tab-${observatoryState.selectedTab.hash}`
-      : `peers-panel-tab-${observatoryState.selectedTab.type}`
+    bitcoinState.selectedTab.type === 'block'
+      ? `block-tab-${bitcoinState.selectedTab.hash}`
+      : `peers-panel-tab-${bitcoinState.selectedTab.type}`
   )?.focus();
 }
 
@@ -3501,47 +3300,47 @@ function formatConfigField(name, value) {
 }
 
 async function saveConfig() {
-  if (!observatoryState.configDraft || observatoryState.configSaving) return;
+  if (!bitcoinState.configDraft || bitcoinState.configSaving) return;
   const values = {};
-  observatoryState.configSaveError = null;
+  bitcoinState.configSaveError = null;
   for (const name of configActionFields) {
     if (configBooleanFields.has(name)) {
-      values[name] = observatoryState.configDraft[name];
+      values[name] = bitcoinState.configDraft[name];
       continue;
     }
-    const input = observatoryState.configDraft[name].trim();
+    const input = bitcoinState.configDraft[name].trim();
     if (!input) {
-      values[name] = observatoryState.config[name];
+      values[name] = bitcoinState.config[name];
     } else {
       if (!/^[0-9]+$/.test(input) || !Number.isSafeInteger(Number(input))) {
-        observatoryState.configSaveError = 'Numeric settings must be non-negative whole numbers within the supported range.';
-        renderBitcoinObservatory();
+        bitcoinState.configSaveError = 'Numeric settings must be non-negative whole numbers within the supported range.';
+        renderBitcoinClient();
         return;
       }
       values[name] = Number(input);
     }
   }
   const changes = configActionFields
-    .filter((name) => values[name] !== configFieldValue(name, observatoryState))
+    .filter((name) => values[name] !== configFieldValue(name, bitcoinState))
     .map((name) => ({ [name]: values[name] }));
   if (changes.length === 0) {
-    observatoryState.configDraft = null;
-    renderBitcoinObservatory();
+    bitcoinState.configDraft = null;
+    renderBitcoinClient();
     return;
   }
-  observatoryState.configSaving = true;
-  renderBitcoinObservatory();
+  bitcoinState.configSaving = true;
+  renderBitcoinClient();
   try {
     const response = await sendActions([
       makeBitcoinClientAction('configure', changes)
     ]);
     if (!response.ok) throw new Error('Unable to save configuration. Please try again.');
-    observatoryState.configDraft = null;
+    bitcoinState.configDraft = null;
   } catch (error) {
-    observatoryState.configSaveError = error.message;
+    bitcoinState.configSaveError = error.message;
   } finally {
-    observatoryState.configSaving = false;
-    renderBitcoinObservatory();
+    bitcoinState.configSaving = false;
+    renderBitcoinClient();
   }
 }
 
@@ -3557,17 +3356,17 @@ function ConfigPanel(state) {
   };
   const controls = editing ? [
     button('Cancel', () => {
-      observatoryState.configDraft = null;
-      observatoryState.configSaveError = null;
-      renderBitcoinObservatory();
+      bitcoinState.configDraft = null;
+      bitcoinState.configSaveError = null;
+      renderBitcoinClient();
     }),
     button(state.configSaving ? 'Saving…' : 'Save', null, 'submit')
   ] : [button('Edit', () => {
-    observatoryState.configDraft = Object.fromEntries(configActionFields.map((name) => [
+    bitcoinState.configDraft = Object.fromEntries(configActionFields.map((name) => [
       name, configBooleanFields.has(name) ? configFieldValue(name, state) === true : String(configFieldValue(name, state))
     ]));
-    observatoryState.configSaveError = null;
-    renderBitcoinObservatory();
+    bitcoinState.configSaveError = null;
+    renderBitcoinClient();
   })];
   const form = element('form', { key: 'config-panel:form' }, [
     state.config && element('div', {
@@ -3607,11 +3406,11 @@ function ConfigPanel(state) {
               }
             });
             if (input && boolean) listen(input, 'click', () => {
-              observatoryState.configDraft[name] = !observatoryState.configDraft[name];
-              renderBitcoinObservatory();
+              bitcoinState.configDraft[name] = !bitcoinState.configDraft[name];
+              renderBitcoinClient();
             });
             else if (input) listen(input, 'input', (event) => {
-              observatoryState.configDraft[name] = event.currentTarget.value;
+              bitcoinState.configDraft[name] = event.currentTarget.value;
             });
             return element('div', {
               key: `config:${name}`, className: 'config-panel__field'
@@ -3635,1003 +3434,23 @@ function ConfigPanel(state) {
   }, [form]);
 }
 
-function selectComet(patp, { center = false } = {}) {
-  const zoomIn = observatoryState.cometGraphZoom === 'overview';
-  const transitionFrame = zoomIn || center ? captureCometZoomFrame() : null;
-  observatoryState.selectedCometPatp = patp;
-  if (zoomIn) {
-    stopCometPan();
-    observatoryState.cometGraphZoom = 'full';
-  }
-  scryCometPeer(patp);
-  renderUrbitObservatory();
-  if (zoomIn || center) {
-    const viewport = document.querySelector('.comet-network');
-    const selected = viewport?.querySelector('.comet-network__node--selected');
-    if (selected) {
-      viewport.scrollLeft = selected.offsetLeft - viewport.clientWidth / 2;
-      viewport.scrollTop = selected.offsetTop - viewport.clientHeight / 2;
-    }
-  }
-  // Animate search centering with the same frame transition as zooming, so
-  // moving to a peer and opening its full view happen in one smooth motion.
-  if (zoomIn || center) animateCometZoom(transitionFrame);
-}
-
-function truncateCometPatp(patp) {
-  const words = patp.replace(/^~/, '').split(/-+/);
-  return words.length > 1 ? `~${words[0]}_${words[words.length - 1]}` : patp;
-}
-
-function formatCometNym(nym, verified = false) {
-  if (!nym) return '';
-  return `${verified ? '.' : '..'}${nym.replace(/^\.+/, '')}`;
-}
-
-function truncateCometNym(nym) {
-  const words = nym.replace(/^\.+/, '').split('.').filter(Boolean);
-  const prefix = nym.startsWith('..') ? '..' : '.';
-  return words.length > 1 ? `${prefix}${words[0]}...${words[words.length - 1]}` : nym;
-}
-
-function indexCometNyms(roots) {
-  const nyms = new Map();
-  const pending = [...roots];
-  while (pending.length) {
-    const comet = pending.pop();
-    if (comet.nym) nyms.set(comet.patp, formatCometNym(comet.nym, comet.verified));
-    pending.push(...comet.sponsees);
-  }
-  return nyms;
-}
-
-// Keep identity/cache keys as patps; only presentation follows this mode.
-// Fall back to the patp until a nym is supplied by /our or /comets.
-function formatCometName(patp, state, truncated = false) {
-  if (!patp) return '';
-  const nym = (state.observatoryOur?.patp === patp
-    ? formatCometNym(state.observatoryOur.nym, state.observatoryOur.verified) : '') || state.cometNyms.get(patp);
-  if (state.cometNameFormat === 'nym' && nym) return truncated ? truncateCometNym(nym) : nym;
-  return truncated ? truncateCometPatp(patp) : patp;
-}
-
-function toggleCometNameFormat() {
-  observatoryState.cometNameFormat = observatoryState.cometNameFormat === 'nym' ? 'patp' : 'nym';
-  observatoryState.cometNameTogglePulse++;
-  if (cometNameFeedbackTimer !== null) clearTimeout(cometNameFeedbackTimer);
-  renderUrbitObservatory();
-  cometNameFeedbackTimer = setTimeout(() => {
-    cometNameFeedbackTimer = null;
-    observatoryState.cometNameTogglePulse = 0;
-    renderUrbitObservatory();
-  }, 360);
-}
-
-// Cache geometry by graph identity: selecting a node or receiving peer
-// data should neither recompute the layout nor move the graph beneath it.
-const cometGraphLayouts = new WeakMap();
-const cometGraphOverviewLayouts = new WeakMap();
-const cometGraphDrags = new WeakMap();
-const cometGraphTaps = new WeakMap();
-const cometGraphOuterMargin = 128;
-const cometOverviewScale = 0.42;
-
-function stopCometPan() {
-  const pan = cometPan;
-  cometPan = null;
-  if (!pan) return;
-  if (pan.frame !== null) cancelAnimationFrame(pan.frame);
-  cometPanClickUntil = performance.now() + 180;
-  if (pan.pointerId !== null && pan.owner.hasPointerCapture(pan.pointerId)) {
-    pan.owner.releasePointerCapture(pan.pointerId);
-  }
-}
-
-function startCometPan(dx, dy, owner, pointerId = null) {
-  stopCometPan();
-  const viewport = document.querySelector('.comet-network');
-  if (!viewport || !isNetworkPageVisible('urbit')) return;
-  const pan = { dx, dy, owner, pointerId, frame: null, last: performance.now() };
-  cometPan = pan;
-  const step = (now) => {
-    if (cometPan !== pan) return;
-    const graph = document.querySelector('.comet-network');
-    if (!graph || document.hidden || !isNetworkPageVisible('urbit')) {
-      stopCometPan();
-      return;
-    }
-    const distance = Math.min(40, Math.max(0, now - pan.last)) * 0.42;
-    pan.last = now;
-    graph.scrollLeft += dx * distance;
-    graph.scrollTop += dy * distance;
-    pan.frame = requestAnimationFrame(step);
-  };
-  pan.frame = requestAnimationFrame(step);
-}
-
-addEventListener('blur', stopCometPan);
-addEventListener('pagehide', stopCometPan);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopCometPan();
+addEventListener('observatory:before-navigation', () => {
+  if (!isBitcoinVisible()) return;
+  captureMempoolScrollPosition();
+  bitcoinState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
+  bitcoinState.bitcoinHeaderAtStart = headerRowIsAtStart();
 });
 
-function CometPanButton(direction, symbol, dx, dy, disabled) {
-  const button = element('button', {
-    key: `comet-graph:pan:${direction}`,
-    className: `comet-graph-panel__button comet-graph-pan comet-graph-pan--${direction}`,
-    text: symbol,
-    attributes: {
-      type: 'button', 'aria-label': `Pan graph ${direction}`, title: `Pan ${direction}`,
-      ...(disabled ? { disabled: '' } : {})
-    }
-  });
-  listen(button, 'pointerdown', (event) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.currentTarget.focus({ preventScroll: true });
-    startCometPan(dx, dy, event.currentTarget, event.pointerId);
-    if (cometPan) event.currentTarget.setPointerCapture(event.pointerId);
-  });
-  const stop = (event) => {
-    if (cometPan?.owner === event.currentTarget) stopCometPan();
-  };
-  listen(button, 'pointerup', stop);
-  listen(button, 'pointercancel', stop);
-  listen(button, 'lostpointercapture', stop);
-  listen(button, 'blur', stop);
-  listen(button, 'contextmenu', (event) => event.preventDefault());
-  listen(button, 'keydown', (event) => {
-    if (event.key !== ' ' && event.key !== 'Enter') return;
-    event.preventDefault();
-    if (!event.repeat) startCometPan(dx, dy, event.currentTarget);
-  });
-  listen(button, 'keyup', (event) => {
-    if (event.key !== ' ' && event.key !== 'Enter') return;
-    event.preventDefault();
-    stop(event);
-  });
-  // Assistive-technology activation may produce a click without a press.
-  listen(button, 'click', (event) => {
-    if (event.detail !== 0 || performance.now() < cometPanClickUntil || cometPan) return;
-    startCometPan(dx, dy, event.currentTarget);
-    const pan = cometPan;
-    setTimeout(() => {
-      if (cometPan === pan) stopCometPan();
-    }, 120);
-  });
-  return button;
-}
-
-function captureCometZoomFrame() {
-  const viewport = document.querySelector('.comet-network');
-  const svg = viewport?.querySelector('.comet-network__lines');
-  if (!svg || typeof svg.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
-  const transform = getComputedStyle(svg).transform;
-  const matrix = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
-  const nodes = new Map();
-  for (const node of viewport.querySelectorAll('.comet-network__node')) {
-    const circle = node.querySelector('.comet-network__circle').getBoundingClientRect();
-    nodes.set(node.getAttribute('data-render-key'), {
-      x: (circle.left + circle.right) / 2, y: (circle.top + circle.bottom) / 2,
-      width: circle.width, height: circle.height,
-      named: Boolean(node.querySelector('.comet-network__name'))
-    });
-  }
-  return {
-    nodes, scale: observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1,
-    matrix, left: viewport.scrollLeft, top: viewport.scrollTop, bounds: viewport.getBoundingClientRect()
-  };
-}
-
-function animateCometZoom(before) {
-  for (const animation of cometZoomAnimations) animation.cancel();
-  cometZoomAnimations = [];
-  const viewport = document.querySelector('.comet-network');
-  const svg = viewport?.querySelector('.comet-network__lines');
-  if (!before || !svg || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const options = { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
-  const animations = [];
-  const scale = observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
-  const ratio = before.scale / scale;
-  const bounds = viewport.getBoundingClientRect();
-  // Invert the new layout and scroll position back to the previous view.
-  // Include an interrupted animation's matrix so rapid toggles stay smooth.
-  const x = before.matrix.a * cometGraphOuterMargin * (1 - ratio) + before.matrix.e +
-    viewport.scrollLeft - before.left + before.bounds.left - bounds.left;
-  const y = before.matrix.d * cometGraphOuterMargin * (1 - ratio) + before.matrix.f +
-    viewport.scrollTop - before.top + before.bounds.top - bounds.top;
-  animations.push(svg.animate([
-    { transform: `translate(${x}px, ${y}px) scale(${before.matrix.a * ratio}, ${before.matrix.d * ratio})` },
-    { transform: 'translate(0px, 0px) scale(1, 1)' }
-  ], options));
-  for (const node of viewport.querySelectorAll('.comet-network__node')) {
-    const old = before.nodes.get(node.getAttribute('data-render-key'));
-    if (!old) continue;
-    const circle = node.querySelector('.comet-network__circle');
-    const rect = circle.getBoundingClientRect();
-    animations.push(node.animate([
-      { translate: `${old.x - (rect.left + rect.right) / 2}px ${old.y - (rect.top + rect.bottom) / 2}px` },
-      { translate: '0px 0px' }
-    ], options));
-    animations.push(circle.animate([
-      { width: `${old.width}px`, height: `${old.height}px` },
-      { width: `${rect.width}px`, height: `${rect.height}px` }
-    ], options));
-    const label = node.querySelector('.comet-network__name');
-    if (label && !old.named) animations.push(label.animate([{ opacity: 0 }, { opacity: 1 }], options));
-  }
-  cometZoomAnimations = animations;
-  Promise.all(animations.map((animation) => animation.finished.catch(() => {}))).then(() => {
-    if (cometZoomAnimations === animations) cometZoomAnimations = [];
-  });
-}
-
-function toggleCometGraphZoom() {
-  stopCometPan();
-  const zoomFrame = captureCometZoomFrame();
-  const viewport = document.querySelector('.comet-network');
-  const oldScale = observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
-  const center = viewport ? {
-    x: cometGraphOuterMargin + (viewport.scrollLeft + viewport.clientWidth / 2 - cometGraphOuterMargin) / oldScale,
-    y: cometGraphOuterMargin + (viewport.scrollTop + viewport.clientHeight / 2 - cometGraphOuterMargin) / oldScale
-  } : null;
-  observatoryState.cometGraphZoom = observatoryState.cometGraphZoom === 'full' ? 'overview' : 'full';
-  renderUrbitObservatory();
-  const updated = document.querySelector('.comet-network');
-  if (center && updated) {
-    const scale = observatoryState.cometGraphZoom === 'overview' ? cometOverviewScale : 1;
-    updated.scrollLeft = cometGraphOuterMargin + (center.x - cometGraphOuterMargin) * scale - updated.clientWidth / 2;
-    updated.scrollTop = cometGraphOuterMargin + (center.y - cometGraphOuterMargin) * scale - updated.clientHeight / 2;
-  }
-  animateCometZoom(zoomFrame);
-}
-
-// Project the existing layout instead of repacking: every relative node
-// position stays the same, with only distances compressed in overview.
-function cometGraphViewLayout(roots, zoom) {
-  const full = layoutCometGraph(roots);
-  if (zoom !== 'overview') return full;
-  if (cometGraphOverviewLayouts.has(full)) return cometGraphOverviewLayouts.get(full);
-  const project = (value) => cometGraphOuterMargin + (value - cometGraphOuterMargin) * cometOverviewScale;
-  const nodes = full.nodes.map((node) => ({ ...node, x: project(node.x), y: project(node.y) }));
-  const byPatp = new Map(nodes.map((node) => [node.comet.patp, node]));
-  const edges = full.edges.map((edge) => {
-    const source = byPatp.get(edge.source.comet.patp);
-    const target = byPatp.get(edge.target.comet.patp);
-    return { source, target, path: cometConnectionPath(source, target, cometOverviewScale) };
-  });
-  const overview = {
-    nodes, edges,
-    width: Math.max(800, (full.width - cometGraphOuterMargin * 2) * cometOverviewScale + cometGraphOuterMargin * 2),
-    height: Math.max(480, (full.height - cometGraphOuterMargin * 2) * cometOverviewScale + cometGraphOuterMargin * 2)
-  };
-  cometGraphOverviewLayouts.set(full, overview);
-  return overview;
-}
-
-// Stable noise gives clusters and curves an organic shape without moving
-// them on every selection, refresh, or peer-data response.
-function cometLayoutNoise(key) {
-  let hash = 2166136261;
-  for (let index = 0; index < key.length; index++) {
-    hash = Math.imul(hash ^ key.charCodeAt(index), 16777619);
-  }
-  return (hash >>> 0) / 4294967296;
-}
-
-function cometClusterPoints(count, seed, reserveSponsor) {
-  const points = [];
-  const buckets = new Map();
-  const rotation = cometLayoutNoise(seed) * 2 * Math.PI;
-  // Scatter through the interior on a perturbed golden-angle spiral.
-  // Reject close neighbors to leave readable label space, without a grid.
-  for (let index = 0; points.length < count; index++) {
-    const key = `${seed}:${index}`;
-    const angle = rotation + index * 2.399963229728653 + (cometLayoutNoise(`${key}:angle`) - 0.5) * 0.7;
-    const radius = Math.sqrt(index) * (0.72 + cometLayoutNoise(`${key}:radius`) * 0.15);
-    const x = Math.cos(angle) * radius * 120;
-    const y = Math.sin(angle) * radius * 80;
-    if (reserveSponsor && Math.abs(x) < 136 && Math.abs(y) < 88) continue;
-    const bx = Math.floor(x / 128), by = Math.floor(y / 70);
-    let crowded = false;
-    for (let cx = bx - 1; cx <= bx + 1 && !crowded; cx++) {
-      for (let cy = by - 1; cy <= by + 1 && !crowded; cy++) {
-        crowded = (buckets.get(`${cx}:${cy}`) ?? []).some((other) =>
-          Math.abs(x - other.x) < 128 && Math.abs(y - other.y) < 70
-        );
-      }
-    }
-    if (crowded) continue;
-    const point = { x, y };
-    points.push(point);
-    const bucket = `${bx}:${by}`;
-    if (!buckets.has(bucket)) buckets.set(bucket, []);
-    buckets.get(bucket).push(point);
-  }
-  return points;
-}
-
-function cometConnectionPath(source, target, scale = 1) {
-  const dx = target.x - source.x;
-  const dy = target.y - source.y;
-  const distance = Math.hypot(dx, dy) || 1;
-  const key = `${source.comet.patp}:${target.comet.patp}`;
-  const bend = Math.min(70 * scale, distance * 0.3);
-  const first = (cometLayoutNoise(`${key}:first`) - 0.5) * bend * 2;
-  const second = (cometLayoutNoise(`${key}:second`) - 0.5) * bend * 2;
-  const fraction = 0.2 + cometLayoutNoise(`${key}:fraction`) * 0.2;
-  const c1x = source.x + dx * fraction - dy / distance * first;
-  const c1y = source.y + dy * fraction + dx / distance * first;
-  const c2x = target.x - dx * 0.25 - dy / distance * second;
-  const c2y = target.y - dy * 0.25 + dx / distance * second;
-  return `M ${source.x} ${source.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${target.x} ${target.y}`;
-}
-
-function layoutCometGraph(roots) {
-  if (cometGraphLayouts.has(roots)) return cometGraphLayouts.get(roots);
-  const nodes = [];
-  const edges = [];
-  const clusters = [];
-  for (const root of roots) {
-    const queue = [{ comet: root, x: 0, y: 0, topLevel: true }];
-    for (let index = 0; index < queue.length; index++) {
-      const sponsor = queue[index];
-      const children = [...sponsor.comet.sponsees].sort((a, b) =>
-        cometLayoutNoise(a.patp) - cometLayoutNoise(b.patp)
-      );
-      const leaves = children.filter((comet) => !comet.sponsees.length);
-      // Every sponsor anchors its own cluster.  Nested sponsors have no
-      // placeholder node or reserved seat in their parent's leaf cluster.
-      const points = cometClusterPoints(leaves.length, sponsor.comet.patp, true);
-      const members = [sponsor];
-      let leafIndex = 0;
-      for (const comet of children) {
-        const child = { comet, x: 0, y: 0, topLevel: false };
-        edges.push({ source: sponsor, target: child });
-        if (comet.sponsees.length) {
-          queue.push(child);
-        } else {
-          child.x = points[leafIndex].x;
-          child.y = points[leafIndex].y;
-          leafIndex++;
-          members.push(child);
-        }
-      }
-      let radiusX = 0, radiusY = 0;
-      for (const node of members) {
-        radiusX = Math.max(radiusX, Math.abs(node.x));
-        radiusY = Math.max(radiusY, Math.abs(node.y));
-      }
-      clusters.push({
-        owner: sponsor.comet.patp, members,
-        width: radiusX * 2 + 176, height: radiusY * 2 + 144
-      });
-    }
-  }
-
-  // Top-level and nested sponsor families use the same plot packing.
-  // Families of a root are queued together, keeping their hubs nearby;
-  // the parent-child edge bridges plots instead of spanning a leaf cloud.
-  const plots = [];
-  const columns = Math.max(1, Math.ceil(Math.sqrt(clusters.length)));
-  const outerMargin = cometGraphOuterMargin;
-  let x = outerMargin, y = outerMargin, rowHeight = 0, width = 0;
-  clusters.forEach((cluster, index) => {
-    if (index && index % columns === 0) {
-      x = outerMargin;
-      y += rowHeight + 56;
-      rowHeight = 0;
-    }
-    const centerX = x + cluster.width / 2;
-    const centerY = y + cluster.height / 2;
-    for (const node of cluster.members) {
-      node.x += centerX;
-      node.y += centerY;
-      nodes.push(node);
-    }
-    plots.push({ owner: cluster.owner, x: centerX, y: centerY, width: cluster.width, height: cluster.height });
-    x += cluster.width + 56;
-    width = Math.max(width, x - 56 + outerMargin);
-    rowHeight = Math.max(rowHeight, cluster.height);
-  });
-  // All hub coordinates must be placed before generating cross-plot paths.
-  for (const edge of edges) edge.path = cometConnectionPath(edge.source, edge.target);
-  const layout = { nodes, edges, plots, width: Math.max(800, width), height: Math.max(480, y + rowHeight + outerMargin) };
-  cometGraphLayouts.set(roots, layout);
-  return layout;
-}
-
-function CometNetworkGraph(state) {
-  const overview = state.cometGraphZoom === 'overview';
-  const ownPatp = state.observatoryOur?.patp ?? our;
-  const layout = cometGraphViewLayout(state.cometSponsorshipGraph, state.cometGraphZoom);
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('data-render-key', 'comet-network:lines');
-  svg.setAttribute('class', 'comet-network__lines');
-  svg.setAttribute('width', layout.width);
-  svg.setAttribute('height', layout.height);
-  svg.setAttribute('aria-hidden', 'true');
-  for (const { source, target, path } of layout.edges) {
-    const line = document.createElementNS(svg.namespaceURI, 'path');
-    line.setAttribute('data-render-key', `edge:${source.comet.patp}:${target.comet.patp}`);
-    line.setAttribute('d', path);
-    line.setAttribute('class', `comet-network__edge${[source.comet.patp, target.comet.patp].includes(state.selectedCometPatp) ? ' comet-network__edge--selected' : ''}${target.comet.patp === ownPatp ? ' comet-network__edge--own' : ''}`);
-    svg.append(line);
-  }
-  const plane = element('div', {
-    key: 'comet-network:plane', className: 'comet-network__plane',
-    attributes: { style: `width: ${layout.width}px; height: ${layout.height}px` }
-  }, [svg, ...layout.nodes.map(({ comet, x, y, topLevel }) => {
-    const own = comet.patp === ownPatp;
-    const selected = !own && comet.patp === state.selectedCometPatp;
-    return listen(element('button', {
-      key: `comet-node:${comet.patp}`,
-      className: `comet-network__node${comet.sponsees.length ? ' comet-network__node--hub' : ''}${topLevel ? ' comet-network__node--top-level' : ''}${selected ? ' comet-network__node--selected' : ''}${own ? ' comet-network__node--own' : ''}`,
-      attributes: {
-        type: 'button', title: formatCometName(comet.patp, state),
-        'aria-label': `${own ? 'Your comet:' : 'Select'} ${formatCometName(comet.patp, state)}`,
-        'aria-pressed': String(selected), ...(own ? { disabled: '' } : {}),
-        style: `left: ${x}px; top: ${y}px`
-      }
-    }, [
-      element('span', { className: 'comet-network__circle', attributes: { 'aria-hidden': 'true' } }),
-      (!overview || topLevel) && element('span', { className: 'comet-network__name', text: formatCometName(comet.patp, state, true) })
-    ]), 'click', () => { if (!own) selectComet(comet.patp); });
-  })]);
-  const viewport = element('div', {
-    key: 'comet-network', className: `comet-network${overview ? ' comet-network--overview' : ''}`,
-    attributes: { tabindex: '0', role: 'region', 'aria-label': 'Comet network graph. Scroll or drag to explore. Double-click or double-tap to toggle zoom.' }
-  }, [plane]);
-  listen(viewport, 'pointerdown', (event) => {
-    if (event.pointerType === 'touch' || event.button !== 0) return;
-    cometGraphDrags.set(event.currentTarget, {
-      id: event.pointerId, x: event.clientX, y: event.clientY,
-      left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop, moved: false
-    });
-  });
-  listen(viewport, 'pointermove', (event) => {
-    const drag = cometGraphDrags.get(event.currentTarget);
-    if (!drag || drag.id !== event.pointerId) return;
-    if (!event.buttons) { cometGraphDrags.delete(event.currentTarget); return; }
-    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-    drag.moved = true;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
-    event.currentTarget.scrollLeft = drag.left - dx;
-    event.currentTarget.scrollTop = drag.top - dy;
-  });
-  const endDrag = (event) => {
-    const drag = cometGraphDrags.get(event.currentTarget);
-    if (!drag || drag.id !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (drag.moved) drag.suppressClickUntil = performance.now() + 400;
-    drag.id = null;
-  };
-  listen(viewport, 'pointerup', endDrag);
-  listen(viewport, 'pointercancel', endDrag);
-  listen(viewport, 'dblclick', (event) => {
-    const now = performance.now();
-    if (cometGraphDrags.get(event.currentTarget)?.suppressClickUntil > now ||
-        cometGraphTaps.get(event.currentTarget)?.suppressDblClickUntil > now) return;
-    event.preventDefault();
-    toggleCometGraphZoom();
-  });
-  listen(viewport, 'touchstart', (event) => {
-    const taps = cometGraphTaps.get(event.currentTarget) ?? {};
-    if (event.touches.length === 1) {
-      const touch = event.touches[0];
-      taps.start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, at: performance.now() };
-    } else {
-      taps.start = null;
-      taps.last = null;
-    }
-    cometGraphTaps.set(event.currentTarget, taps);
-  }, { passive: true });
-  listen(viewport, 'touchmove', (event) => {
-    const taps = cometGraphTaps.get(event.currentTarget);
-    const start = taps?.start;
-    const touch = event.touches[0];
-    if (start && (event.touches.length !== 1 || touch.identifier !== start.id ||
-        Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10)) {
-      taps.start = null;
-      taps.last = null;
-    }
-  }, { passive: true });
-  listen(viewport, 'touchcancel', (event) => {
-    cometGraphTaps.delete(event.currentTarget);
-  }, { passive: true });
-  listen(viewport, 'touchend', (event) => {
-    const taps = cometGraphTaps.get(event.currentTarget);
-    const start = taps?.start;
-    const touch = event.changedTouches[0];
-    if (!start) return;
-    taps.start = null;
-    const now = performance.now();
-    if (event.touches.length || !touch || touch.identifier !== start.id ||
-        now - start.at > 300 || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
-      taps.last = null;
-      return;
-    }
-    if (taps.last && now - taps.last.at < 350 &&
-        Math.hypot(touch.clientX - taps.last.x, touch.clientY - taps.last.y) < 24) {
-      // Prevent a synthetic second click or native dblclick from toggling
-      // again or selecting a node moved underneath the second tap.
-      event.preventDefault();
-      taps.last = null;
-      taps.suppressDblClickUntil = now + 500;
-      toggleCometGraphZoom();
-    } else {
-      taps.last = { x: touch.clientX, y: touch.clientY, at: now };
-    }
-  }, { passive: false });
-  listen(viewport, 'click', (event) => {
-    const drag = cometGraphDrags.get(event.currentTarget);
-    if (drag?.suppressClickUntil > performance.now() ||
-        cometGraphTaps.get(event.currentTarget)?.suppressDblClickUntil > performance.now()) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }, { capture: true });
-  return viewport;
-}
-
-function formatCometFief(fief) {
-  if (!fief) return 'Not declared';
-  const host = fief.type === 'turf'
-    ? fief.domains.map((labels) => [...labels].reverse().join('.')).join(', ')
-    : fief.type === 'ipv6' ? `[${fief.address}]` : fief.address;
-  return `${host}:${fief.port}`;
-}
-
-const cometPeerFields = [
-  ['life', 'Life'],
-  ['rift', 'Rift'],
-  ['sponsor', 'Sponsor'],
-  ['fief', 'Declared endpoint'],
-  ['route', 'Route'],
-  ['status', 'Connection'],
-  ['last-contact', 'Last contact'],
-  ['tracking-started', 'Tracking began'],
-  ['sending', 'Sending flows'],
-  ['receiving', 'Receiving flows'],
-  ['remote-scries', 'Remote scries'],
-  ['closing', 'Closing flows'],
-  ['corked', 'Corked flows'],
-  ['halted', 'Halted flows'],
-  ['nacks', 'Negative acknowledgments'],
-  ['pass', 'Pass']
-];
-
-function CometPeerSkeleton(key) {
-  return element('div', {
-    key, className: 'comet-peer', attributes: { 'aria-busy': 'true', 'aria-label': 'Loading networking data' }
-  }, [element('dl', { className: 'comet-peer__fields' }, cometPeerFields.map(([field, label]) => {
-    const row = BlockDetailField(label, '', `${key}:${field}`);
-    row.querySelector('dd').append(element('span', {
-      className: `skeleton comet-peer__skeleton${field === 'pass' ? ' comet-peer__skeleton--pass' : ''}`,
-      attributes: { 'aria-hidden': 'true' }
-    }));
-    return row;
-  }))]);
-}
-
-function CometPeerDetails(patp, state) {
-  if (!patp) return null;
-  const key = `comet-peer:${patp}`;
-  const status = (text) => element('p', {
-    key: `${key}:status`, className: 'comet-peer__status', text,
-    attributes: { role: 'status' }
-  });
-  if (state.pendingCometPeers.has(patp)) return CometPeerSkeleton(key);
-  if (state.cometPeerErrors.has(patp)) {
-    return element('div', { key: `${key}:error` }, [
-      status(state.cometPeerErrors.get(patp)),
-      listen(element('button', {
-        className: 'comet-peer__retry', text: 'Retry', attributes: { type: 'button' }
-      }), 'click', () => {
-        scryCometPeer(patp);
-        renderUrbitObservatory();
-      })
-    ]);
-  }
-  if (!state.cometPeers.has(patp)) return CometPeerSkeleton(key);
-  const peer = state.cometPeers.get(patp);
-  if (!peer) return status('No known Ames peer data for this comet.');
-
-  const route = peer.route;
-  const lane = route?.lane;
-  const routeText = route
-    ? `${route.direct ? 'Direct' : 'Indirect'} · ${lane?.ship ? formatCometName(lane.ship, state) : lane?.address ?? 'Unknown lane'}`
-    : 'No route';
-  const bones = (items) => items?.length ? items.join(', ') : 'None';
-  const topLevelSponsor = peer.sponsor === patp ||
-    state.cometSponsorshipGraph?.some((comet) => comet.patp === patp);
-  const values = {
-    'life': peer.life,
-    'rift': peer.rift,
-    'sponsor': topLevelSponsor ? '~' : formatCometName(peer.sponsor, state),
-    'fief': formatCometFief(peer.fief),
-    'route': routeText,
-    'status': peer.qos?.status ?? 'Unavailable',
-    'last-contact': formatPeerTimestamp(peer.qos?.['last-contact']),
-    'tracking-started': formatPeerTimestamp(peer.qos?.['tracking-started']),
-    'sending': peer.flows?.sending ?? 0,
-    'receiving': peer.flows?.receiving ?? 0,
-    'remote-scries': peer.flows?.['remote-scries'] ?? 0,
-    'closing': bones(peer.flows?.closing),
-    'corked': bones(peer.flows?.corked),
-    'halted': bones(peer.flows?.halted),
-    'nacks': peer.flows?.nacks ?? 0,
-    'pass': peer.pass
-  };
-  const fields = cometPeerFields.map(([field, label]) =>
-    BlockDetailField(label, values[field] ?? 'Unavailable', `${key}:${field}`)
-  );
-  return element('div', { key, className: 'comet-peer' }, [
-    element('dl', { className: 'comet-peer__fields' }, fields)
-  ]);
-}
-
-function selectNetworkPage(page) {
-  if (!['urbit', 'bitcoin'].includes(page) || page === observatoryState.networkPage) return;
-  stopCometPan();
-  if (observatoryState.networkPage === 'urbit') {
-    const graph = document.querySelector('.comet-network');
-    if (graph) observatoryState.cometGraphScroll = { left: graph.scrollLeft, top: graph.scrollTop };
-  } else {
-    observatoryState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
-    observatoryState.bitcoinHeaderAtStart = headerRowIsAtStart();
-  }
-  if (networkPanelFrame !== null) {
-    cancelAnimationFrame(networkPanelFrame);
-    networkPanelFrame = null;
-  }
-  dirtyNetworkTabs.clear();
-  observatoryState.networkPage = page;
-  renderObservatory(page === 'bitcoin' ? observatoryState.bitcoinHeaderScrollAnchor : null);
-}
-
-function captureObservatoryView() {
-  if (observatoryState.activeView !== 'observatory') return;
-  captureMempoolScrollPosition();
-  const graph = document.querySelector('.comet-network');
-  if (graph) observatoryState.cometGraphScroll = { left: graph.scrollLeft, top: graph.scrollTop };
-  if (observatoryState.networkPage === 'bitcoin') {
-    observatoryState.bitcoinHeaderScrollAnchor = captureHeaderScrollAnchor();
-    observatoryState.bitcoinHeaderAtStart = headerRowIsAtStart();
-  }
-}
-
-addEventListener('observatory:before-navigation', captureObservatoryView);
-addEventListener('observatory:navigate', (event) => {
-  const { view, network } = event.detail;
-  observatoryState.activeView = view;
-  if (view !== 'observatory') {
-    stopCometPan();
-    stopMempoolClock();
-    if (networkPanelFrame !== null) cancelAnimationFrame(networkPanelFrame);
-    networkPanelFrame = null;
-    dirtyNetworkTabs.clear();
+addEventListener('observatory:navigate', () => {
+  if (isBitcoinVisible()) {
+    renderBitcoinClient(bitcoinState.bitcoinHeaderScrollAnchor);
     return;
   }
-  const changed = network !== observatoryState.networkPage;
-  selectNetworkPage(network);
-  if (!changed) renderObservatory(network === 'bitcoin' ? observatoryState.bitcoinHeaderScrollAnchor : null);
+  stopMempoolClock();
+  if (networkPanelFrame !== null) cancelAnimationFrame(networkPanelFrame);
+  networkPanelFrame = null;
+  dirtyNetworkTabs.clear();
 });
-
-function cometSearchNames(comet, format) {
-  return (format === 'patp' ? [comet.patp, truncateCometPatp(comet.patp)]
-    : [comet.nym, comet.nym ? truncateCometNym(comet.nym) : ''])
-    .filter(Boolean).map((name) => name.toLowerCase().replace(/^[~.]+/, ''));
-}
-
-function cometNymWordRank(nym, words) {
-  const nameWords = nym.toLowerCase().split('.').filter(Boolean);
-  // Each entered word must remain a prefix of a word in this nym.
-  if (!words.every((word) => nameWords.some((name) => name.startsWith(word)))) return Infinity;
-  const sequenceAt = (sequence, start) => sequence.every((word, index) => nameWords[start + index]?.startsWith(word));
-  // Prefer the whole query as a consecutive sequence anywhere in the nym.
-  if (nameWords.some((_, index) => sequenceAt(words, index))) return 0;
-  // Then prefer a prefix and suffix, with the unentered middle omitted.
-  if (words.length <= nameWords.length) {
-    for (let split = 1; split < words.length; split++) {
-      if (sequenceAt(words.slice(0, split), 0) &&
-          sequenceAt(words.slice(split), nameWords.length - (words.length - split))) return 1;
-    }
-  }
-  return 2;
-}
-
-function cometSearchMatches(query, state) {
-  const needle = query.trim().toLowerCase().replace(/^[~.]+/, '');
-  if (!/[a-z0-9]/i.test(needle)) return [];
-  const wordQuery = /\s/.test(query.trim()) && !/[~.]/.test(query)
-    ? needle.split(/\s+/) : null;
-  const known = new Map();
-  const add = (patp, nym = '') => {
-    if (patp) known.set(patp, { patp, nym: nym || state.cometNyms.get(patp) || '' });
-  };
-  const pending = [...(state.cometSponsorshipGraph ?? [])];
-  while (pending.length) {
-    const comet = pending.pop();
-    add(comet.patp, formatCometNym(comet.nym, comet.verified));
-    pending.push(...comet.sponsees);
-  }
-  for (const [patp, nym] of state.cometNyms) add(patp, nym);
-  for (const [patp, peer] of state.cometPeers) {
-    if (!peer) continue;
-    add(patp);
-    add(peer.sponsor);
-    add(peer.route?.lane?.ship);
-  }
-  if (state.observatoryOur) add(state.observatoryOur.patp,
-    formatCometNym(state.observatoryOur.nym, state.observatoryOur.verified));
-  const rank = (comet, format) => {
-    if (wordQuery) return format === 'nym'
-      ? cometNymWordRank(comet.nym, wordQuery) : Infinity;
-    const names = cometSearchNames(comet, format);
-    return names.includes(needle) ? 0 : names.some((name) => name.startsWith(needle)) ? 1
-      : names.some((name) => name.includes(needle)) ? 2 : Infinity;
-  };
-  const preferred = query.trim().startsWith('~') ? 'patp'
-    : query.trim().startsWith('.') ? 'nym' : state.cometNameFormat;
-  return [...known.values()]
-    .map((comet) => {
-      const patpRank = rank(comet, 'patp');
-      const nymRank = rank(comet, 'nym');
-      const format = patpRank < nymRank ? 'patp' : nymRank < patpRank ? 'nym' : preferred;
-      return { ...comet, searchName: comet[format], searchRank: Math.min(patpRank, nymRank) };
-    })
-    .filter((comet) => Number.isFinite(comet.searchRank))
-    .sort((a, b) => a.searchRank - b.searchRank || a.patp.localeCompare(b.patp));
-}
-
-function CometSearchName(name, query) {
-  const needle = query.trim().toLowerCase().replace(/^[~.]+/, '');
-  const lower = name.toLowerCase();
-  const highlighted = new Set();
-  const wordQuery = /\s/.test(query.trim()) && !/[~.]/.test(query);
-  if (wordQuery) {
-    const words = needle.split(/\s+/);
-    for (const match of lower.matchAll(/[^.]+/g)) {
-      for (const word of words) {
-        if (match[0].startsWith(word)) {
-          for (let i = 0; i < word.length; i++) highlighted.add(match.index + i);
-        }
-      }
-    }
-  } else if (needle) {
-    // Map abbreviated search forms back onto the full name in the dropdown.
-    const offset = name.match(/^[~.]+/)?.[0].length ?? 0;
-    const variants = [Array.from({ length: name.length - offset }, (_, i) => offset + i)];
-    const words = [...lower.matchAll(/[^~.\-]+/g)];
-    if (words.length > 1) {
-      const first = words[0], last = words[words.length - 1];
-      variants.push([
-        ...Array.from({ length: first[0].length }, (_, i) => first.index + i),
-        ...Array(name.startsWith('~') ? 1 : 3).fill(null),
-        ...Array.from({ length: last[0].length }, (_, i) => last.index + i)
-      ]);
-    }
-    for (const indices of variants) {
-      const text = indices.map((i) => i === null ? (name.startsWith('~') ? '_' : '.') : lower[i]).join('');
-      for (let start = text.indexOf(needle); start !== -1; start = text.indexOf(needle, start + 1)) {
-        for (const i of indices.slice(start, start + needle.length)) {
-          if (i !== null) highlighted.add(i);
-        }
-      }
-    }
-  }
-  const parts = [];
-  for (let start = 0; start < name.length;) {
-    const matched = highlighted.has(start);
-    let end = start + 1;
-    while (end < name.length && highlighted.has(end) === matched) end++;
-    parts.push(element('span', {
-      text: name.slice(start, end), className: matched ? 'comet-search__match' : ''
-    }));
-    start = end;
-  }
-  return element('span', {}, parts);
-}
-
-function renderCometSearch() {
-  if (!isNetworkPageVisible('urbit')) return;
-  const form = document.querySelector('[data-render-key="comet-search"]');
-  if (form) reconcileNode(form, CometSearch(observatoryState));
-  else renderUrbitObservatory();
-}
-
-addEventListener('keydown', (event) => {
-  if (!isNetworkPageVisible('urbit') || event.key !== '/' ||
-      event.defaultPrevented || event.isComposing || event.repeat ||
-      event.ctrlKey || event.metaKey || event.altKey ||
-      event.target?.isContentEditable || event.target?.closest?.('input, textarea, select')) return;
-  event.preventDefault();
-  if (!observatoryState.cometSearchOpen) toggleCometSearch();
-  else document.querySelector('.comet-search__input')?.focus({ preventScroll: true });
-});
-
-function toggleCometSearch() {
-  observatoryState.cometSearchOpen = !observatoryState.cometSearchOpen;
-  observatoryState.cometSearchError = null;
-  renderCometSearch();
-  document.querySelector(observatoryState.cometSearchOpen ? '.comet-search__input' : '.comet-search__toggle')
-    ?.focus({ preventScroll: true });
-}
-
-function chooseCometSearchResult(patp) {
-  observatoryState.cometSearchOpen = false;
-  observatoryState.cometSearchQuery = '';
-  observatoryState.cometSearchError = null;
-  observatoryState.cometSearchActiveIndex = 0;
-  selectComet(patp, { center: true });
-  document.querySelector('.comet-search__toggle')?.focus({ preventScroll: true });
-}
-
-function submitCometSearch(event) {
-  event.preventDefault();
-  const matches = cometSearchMatches(observatoryState.cometSearchQuery, observatoryState).slice(0, 8);
-  const match = matches[Math.min(observatoryState.cometSearchActiveIndex, matches.length - 1)];
-  if (match) chooseCometSearchResult(match.patp);
-  else {
-    observatoryState.cometSearchError = 'No matching peer found.';
-    renderCometSearch();
-  }
-}
-
-function CometSearch(state) {
-  const matches = state.cometSearchOpen && !state.cometSearchError
-    ? cometSearchMatches(state.cometSearchQuery, state).slice(0, 8) : [];
-  const active = Math.min(state.cometSearchActiveIndex, matches.length - 1);
-  const input = element('input', {
-    key: 'comet-search:input', className: 'comet-search__input',
-    attributes: {
-      id: 'comet-search-input', type: 'search', placeholder: 'Search for a peer',
-      value: state.cometSearchQuery, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
-      role: 'combobox', 'aria-label': 'Search for a peer', 'aria-autocomplete': 'list',
-      'aria-controls': 'comet-search-suggestions', 'aria-expanded': String(matches.length > 0),
-      'aria-invalid': String(Boolean(state.cometSearchError)),
-      ...(matches[active] ? { 'aria-activedescendant': `comet-search-option-${active}` } : {}),
-      ...(state.cometSearchError ? { 'aria-describedby': 'comet-search-error' } : {}),
-      ...(!state.cometSearchOpen ? { disabled: '' } : {})
-    }
-  });
-  listen(input, 'input', (event) => {
-    observatoryState.cometSearchQuery = event.currentTarget.value;
-    observatoryState.cometSearchActiveIndex = 0;
-    observatoryState.cometSearchError = null;
-    renderCometSearch();
-  });
-  listen(input, 'keydown', (event) => {
-    if (event.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      toggleCometSearch();
-    } else if (matches.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
-      event.preventDefault();
-      observatoryState.cometSearchActiveIndex = (active + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
-      renderCometSearch();
-      document.getElementById(`comet-search-option-${observatoryState.cometSearchActiveIndex}`)
-        ?.scrollIntoView({ block: 'nearest' });
-    }
-  });
-  return listen(element('form', {
-    key: 'comet-search', className: `comet-search${state.cometSearchOpen ? ' comet-search--open' : ''}`,
-    attributes: { role: 'search', 'aria-label': 'Comet search' }
-  }, [
-    listen(element('button', {
-      key: 'comet-search:toggle', className: 'comet-graph-panel__button comet-search__toggle', text: '🔍︎',
-      attributes: {
-        type: 'button', 'aria-label': 'Toggle peer search', 'aria-controls': 'comet-search-input',
-        'aria-expanded': String(state.cometSearchOpen)
-      }
-    }), 'click', toggleCometSearch),
-    element('div', {
-      key: 'comet-search:field', className: 'comet-search__field',
-      attributes: { 'aria-hidden': String(!state.cometSearchOpen) }
-    }, [input]),
-    matches.length ? element('ul', {
-      key: 'comet-search:suggestions', className: 'comet-search__suggestions',
-      attributes: { id: 'comet-search-suggestions', role: 'listbox', 'aria-label': 'Matching peers' }
-    }, matches.map((comet, index) => element('li', {
-      key: `comet-search:result:${comet.patp}`, attributes: { role: 'presentation' }
-    }, [listen(element('button', {
-      className: 'comet-search__option',
-      attributes: {
-        id: `comet-search-option-${index}`, type: 'button', role: 'option', tabindex: '-1',
-        'aria-selected': String(index === active)
-      }
-    }, [
-      CometSearchName(comet.searchName, state.cometSearchQuery)
-    ]), 'click', () => chooseCometSearchResult(comet.patp))]))) : null,
-    state.cometSearchOpen && state.cometSearchError ? element('p', {
-      key: 'comet-search:error', className: 'comet-search__error', text: state.cometSearchError,
-      attributes: { id: 'comet-search-error', role: 'alert' }
-    }) : null
-  ]), 'submit', submitCometSearch);
-}
-
-function CometGraphPanel(state) {
-  return element('section', {
-    key: 'comet-graph-panel', className: 'panel comet-graph-panel',
-    attributes: { 'aria-label': 'Comet sponsorship graph' }
-  }, [
-    CometSearch(state),
-    element('div', { key: 'comet-graph:controls', className: 'comet-graph-panel__controls' }, [
-      listen(element('button', {
-        key: 'comet-graph:names', className: 'comet-graph-panel__button',
-        attributes: {
-          type: 'button', 'aria-label': 'Display mnemonym names',
-          'aria-pressed': String(state.cometNameFormat === 'nym'),
-          title: state.cometNameFormat === 'nym' ? 'Switch to patps' : 'Switch to nyms'
-        }
-      }, [element('span', {
-        key: `comet-graph:name-icon:${state.cometNameTogglePulse}`,
-        className: `comet-name-icon${state.cometNameTogglePulse ? ' comet-name-icon--pulse' : ''}`,
-        text: state.cometNameFormat === 'nym' ? '•' : '~',
-        attributes: { 'aria-hidden': 'true' }
-      })]), 'click', toggleCometNameFormat),
-      listen(element('button', {
-        key: 'comet-graph:refresh', className: 'comet-graph-panel__button',
-        attributes: {
-          type: 'button', 'aria-label': 'Refresh comet graph',
-          'aria-busy': String(state.cometRefreshState === 'loading'),
-          title: state.cometRefreshState === 'loading' ? 'Refreshing comet graph…'
-            : state.cometRefreshState === 'success' ? 'Comet graph refreshed' : 'Refresh comet graph',
-          ...(state.cometRefreshState === 'loading' ? { disabled: '' } : {})
-        }
-      }, [element('span', {
-        key: 'comet-graph:refresh-icon',
-        className: `comet-refresh-icon comet-refresh-icon--${state.cometRefreshState}`,
-        text: '↻', attributes: { 'aria-hidden': 'true' }
-      })]), 'click', scryComets)
-    ]),
-    element('div', {
-      key: 'comet-graph:zoom-controls', className: 'comet-graph-panel__zoom',
-      attributes: { role: 'group', 'aria-label': 'Graph navigation' }
-    }, [
-      CometPanButton('up', '▲', 0, -1, !state.cometSponsorshipGraph?.length),
-      CometPanButton('left', '◀', -1, 0, !state.cometSponsorshipGraph?.length),
-      listen(element('button', {
-        key: 'comet-graph:zoom', className: 'comet-graph-panel__button comet-graph-panel__zoom-button',
-        text: state.cometGraphZoom === 'overview' ? '+' : '−',
-        attributes: {
-          type: 'button', 'aria-label': 'Sponsor overview',
-          'aria-pressed': String(state.cometGraphZoom === 'overview'),
-          title: state.cometGraphZoom === 'overview' ? 'Show full network' : 'Show sponsor overview',
-          ...(!state.cometSponsorshipGraph?.length ? { disabled: '' } : {})
-        }
-      }), 'click', toggleCometGraphZoom),
-      CometPanButton('right', '▶', 1, 0, !state.cometSponsorshipGraph?.length),
-      CometPanButton('down', '▼', 0, 1, !state.cometSponsorshipGraph?.length)
-    ]),
-    state.cometSponsorshipGraph?.length
-      ? CometNetworkGraph(state)
-      : element('p', {
-          key: 'comet-graph:status', className: 'comet-graph-panel__status',
-          attributes: { role: 'status' },
-          text: state.cometScryError ?? (state.cometSponsorshipGraph === null
-            ? 'Loading comets…'
-            : 'No comets found.')
-        })
-  ]);
-}
-
-function CometDetailsPanel(state) {
-  const selectedPatp = state.selectedCometPatp;
-  return element('section', {
-    key: 'comet-details-panel', className: 'panel comet-details-panel',
-    attributes: { 'aria-label': 'Selected comet details' }
-  }, [
-    element('p', {
-      key: 'comet-details:selected-name', className: 'comet-details-panel__name',
-      text: selectedPatp ? formatCometName(selectedPatp, state) : 'No comet selected.'
-    }),
-    CometPeerDetails(selectedPatp, state)
-  ]);
-}
 
 // Fixed display bounds, rather than a range derived from the current entries.
 // Give 350–2,000 WU most of the vertical space.
@@ -4703,16 +3522,16 @@ function layoutMempoolSpectrogram(state, now = Date.now() / 1000) {
 function updateMempoolViewport(viewport) {
   if (!viewport.clientWidth) return;
   const now = Date.now() / 1000;
-  const before = mempoolSpectrogramRange(observatoryState, now);
-  observatoryState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
-  const after = mempoolSpectrogramRange(observatoryState, now);
+  const before = mempoolSpectrogramRange(bitcoinState, now);
+  bitcoinState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
+  const after = mempoolSpectrogramRange(bitcoinState, now);
   if (before.start !== after.start || before.end !== after.end) scheduleNetworkPanelRender(['mempool']);
 }
 
 function navigateMempoolWindow(direction, viewport) {
-  const index = observatoryState.mempoolByTime;
+  const index = bitcoinState.mempoolByTime;
   if (!index.length) return;
-  const { anchor } = mempoolSpectrogramRange(observatoryState);
+  const { anchor } = mempoolSpectrogramRange(bitcoinState);
   const latest = mempoolLiveTime();
   const pixelsPerSecond = mempoolPixelsPerMinute / 60;
   const room = direction === 'older' ? viewport.scrollLeft
@@ -4731,9 +3550,9 @@ function navigateMempoolWindow(direction, viewport) {
     if (anchor >= latest) return;
     next = Math.min(anchor + shift, latest);
   }
-  observatoryState.mempoolWindowEnd = next === latest ? null : next;
+  bitcoinState.mempoolWindowEnd = next === latest ? null : next;
   mempoolPendingScrollLeft = viewport.scrollLeft + (next - anchor) * pixelsPerSecond;
-  observatoryState.mempoolViewport = { left: mempoolPendingScrollLeft, width: viewport.clientWidth };
+  bitcoinState.mempoolViewport = { left: mempoolPendingScrollLeft, width: viewport.clientWidth };
   scheduleNetworkPanelRender(['mempool']);
 }
 
@@ -4744,7 +3563,7 @@ function handleMempoolPanelScroll(event) {
   const delta = current.scrollLeft - previous.left;
   mempoolScrollPositions.set(current, { left: current.scrollLeft, direction: Math.sign(delta) || previous.direction });
   if (mempoolScrollFrame !== null || suppressMempoolScroll ||
-      !isNetworkPageVisible('bitcoin') || observatoryState.selectedTab.type !== 'mempool') return;
+      !isBitcoinVisible() || bitcoinState.selectedTab.type !== 'mempool') return;
   mempoolScrollFrame = requestAnimationFrame(() => {
     mempoolScrollFrame = null;
     const viewport = document.querySelector('.mempool-panel__viewport');
@@ -4768,23 +3587,24 @@ function captureMempoolScrollPosition() {
   if (mempoolPendingScrollLeft !== null) return;
   const viewport = document.querySelector('.mempool-panel__viewport');
   if (viewport?.clientWidth) {
-    observatoryState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
+    bitcoinState.mempoolViewport = { left: viewport.scrollLeft, width: viewport.clientWidth };
   }
 }
 
 function positionMempoolSpectrogram() {
+  if (!isBitcoinVisible()) return;
   const viewport = document.querySelector('.mempool-panel__viewport');
   if (!viewport) return;
   if (mempoolPendingScrollLeft !== null || !positionedMempoolViewports.has(viewport)) {
     suppressMempoolScroll = true;
-    viewport.scrollLeft = mempoolPendingScrollLeft ?? observatoryState.mempoolViewport.left;
+    viewport.scrollLeft = mempoolPendingScrollLeft ?? bitcoinState.mempoolViewport.left;
     mempoolScrollPositions.set(viewport, { left: viewport.scrollLeft, direction: 0 });
     mempoolPendingScrollLeft = null;
     positionedMempoolViewports.add(viewport);
     requestAnimationFrame(() => { suppressMempoolScroll = false; });
   }
   updateMempoolViewport(viewport);
-  if (observatoryState.mempoolWindowEnd === null) startMempoolClock();
+  if (bitcoinState.mempoolWindowEnd === null) startMempoolClock();
   else stopMempoolClock();
 }
 
@@ -4815,8 +3635,8 @@ function startMempoolClock() {
   if (mempoolClockFrame !== null || document.hidden) return;
   const tick = () => {
     mempoolClockFrame = null;
-    if (document.hidden || !isNetworkPageVisible('bitcoin') ||
-        observatoryState.selectedTab.type !== 'mempool' || observatoryState.mempoolWindowEnd !== null) return;
+    if (document.hidden || !isBitcoinVisible() ||
+        bitcoinState.selectedTab.type !== 'mempool' || bitcoinState.mempoolWindowEnd !== null) return;
     const plot = document.querySelector('.mempool-panel__plot');
     if (!plot) return;
     const anchor = Number(plot.getAttribute('data-time-anchor'));
@@ -4996,18 +3816,17 @@ function BitcoinNetworkPage(state) {
     : null;
 
   return element('div', {
-    key: 'network-page:bitcoin', className: 'network-page',
-    attributes: { id: 'network-page-bitcoin', role: 'tabpanel', 'aria-labelledby': 'network-page-tab-bitcoin' }
+    key: 'network-page:bitcoin', className: 'bitcoin-client'
   }, [
     BlockHeaderPanel(visibleHeaders(state), selectedBlock),
     element('section', {
       key: 'observatory-lower-region',
-      className: 'panel observatory-data-panel',
+      className: 'panel bitcoin-data-panel',
       attributes: { 'aria-label': 'Observatory data' }
     }, [
       element('header', {
         key: 'observatory-data-tabs',
-        className: 'observatory-data-panel__tabs'
+        className: 'bitcoin-data-panel__tabs'
       }, [
         element('div', {
           key: 'network-tabs',
@@ -5022,7 +3841,7 @@ function BitcoinNetworkPage(state) {
         ]),
         element('div', {
           key: 'block-tabs',
-          className: 'peers-panel__tabs observatory-data-panel__block-tabs',
+          className: 'peers-panel__tabs bitcoin-data-panel__block-tabs',
           attributes: { role: 'tablist', 'aria-label': 'Open blocks' }
         }, Array.from(state.openBlocks.values(), (block) => BlockDataTab(block, state)))
       ]),
@@ -5041,18 +3860,5 @@ function BitcoinNetworkPage(state) {
           : PeersPanel(state.peers, state.addresses, state.blacklist, state.selectedTab.type)
       ])
     ])
-  ]);
-}
-
-function UrbitNetworkPage(state) {
-  return element('div', {
-    key: 'network-page:urbit', className: 'network-page',
-    attributes: { id: 'network-page-urbit', role: 'tabpanel', 'aria-labelledby': 'network-page-tab-urbit' }
-  }, [CometGraphPanel(state), CometDetailsPanel(state)]);
-}
-
-function ObservatoryApp(state) {
-  return element('div', { key: 'observatory', className: 'observatory' }, [
-    state.networkPage === 'bitcoin' ? BitcoinNetworkPage(state) : UrbitNetworkPage(state)
   ]);
 }
