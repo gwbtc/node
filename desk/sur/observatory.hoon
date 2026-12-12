@@ -1,13 +1,44 @@
 |%
 ::
-+$  comets  (list [comet sponsor=(unit comet)])
-+$  comet
++$  protocol  ?(%mesa %ames)
+::
++$  observatory-action
+  $%  [%refresh-peer p=@p]
+      [%refresh-peers ~]
+  ==
+::
++$  observatory-update
+  $%  [%our p=our-update]
+      [%peers p=peers-update]
+  ==
+::
++$  our-update
+  $:  our=@p
+      sponsor=@p
+      =protocol
+  ==
+::
++$  peers-update
+  $%  [%all p=peers]
+      [%put p=peers]
+  ==
+::
++$  peers  (map @p peer)
+::
++$  peer
+  $%  [%alien-ames ~]
+      [%alien-mesa ~]
+      [%ames peer-state:ames]
+      [%mesa fren-state:ames]
+  ==
+::
++$  gw-comets  (list [gw-comet sponsor=(unit gw-comet)])
+::
++$  gw-comet
   $:  patp=@p
       nym=@t
       verified=_|
   ==
-::
-+$  our-data  [who=comet custody=gw-custody-log]
 ::
 +$  fief
   $%  [%turf p=(list turf) q=@udE]

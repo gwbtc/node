@@ -1,4 +1,4 @@
-:~  %bitcoin-client
+:~  :: %bitcoin-client
     %observatory
     %utilities-fileserver
 ==
