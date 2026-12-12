@@ -1,3 +1,5 @@
+import { getShipName, scry } from '../utils.js';
+
 function renderUrbitNetwork() {
   const root = document.getElementById('observatory-root');
   if (!root) return;
@@ -16,17 +18,12 @@ async function loadObservatoryIdentity() {
 
   let label;
   try {
-    const response = await fetch('/~/scry/observatory/our.json');
-    if (!response.ok) throw new Error(`Identity scry failed with status ${response.status}`);
-    const { patp, nym, verified } = await response.json();
+    const { patp, nym, verified } = await scry('observatory', '/our');
     if (!patp) throw new Error('Missing Observatory patp');
     label = nym ? `${verified ? '.' : '..'}${nym.replace(/^\.+/, '')}` : patp;
   } catch {
     try {
-      const response = await fetch('/~/name');
-      if (!response.ok) throw new Error(`Ship name request failed with status ${response.status}`);
-      const patp = (await response.text()).trim().replace(/^~/, '');
-      if (patp) label = `~${patp}`;
+      label = `~${await getShipName()}`;
     } catch (error) {
       console.error('Unable to load Observatory identity:', error);
     }

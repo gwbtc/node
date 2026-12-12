@@ -1,11 +1,9 @@
+import {
+  channelEvents, hasSubscription, makePoke, makeSubscribe, makeUnsubscribe,
+  onChannelUpdate, scry, sendActions
+} from '../utils.js';
+
 const app = 'bitcoin-client';
-const subPathsToActIds = {};
-const channelId = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
-const channelPath = `${window.location.origin}/~/channel/${channelId}`;
-const scryBasePath = `${window.location.origin}/~/scry/${app}`;
-let our;
-let eventSource;
-let channelActId = 0;
 let bestBlockSubscribed = false;
 let bestBlockPollTimer = null;
 let bestBlockPollInFlight = false;
@@ -105,8 +103,6 @@ const searchHeaderPlaceholders = Array.from(
 );
 
 addEventListener('DOMContentLoaded', async () => {
-  our = document.documentElement.getAttribute('our')
-    || (await (await fetch('/~/name')).text()).trim().replace(/^~/, '');
   renderBitcoinClient();
   setInterval(() => {
     if (isBitcoinVisible() && bitcoinState.selectedTab.type === 'mempool' &&
@@ -124,12 +120,7 @@ function handleConfig(config) {
 
 async function scryNetwork() {
   try {
-    const response = await fetch(`${scryBasePath}/network.json`);
-    if (!response.ok) {
-      throw new Error(`Network scry failed with status ${response.status}`);
-    }
-
-    const network = await response.json();
+    const network = await scry(app, '/network');
     if (network !== 'mainnet' && network !== 'regtest') return false;
 
     bitcoinState.network = network;
@@ -141,38 +132,39 @@ async function scryNetwork() {
 }
 
 async function connectToShip() {
-  await sendActions([
-    makeSubscribe('/is-synced'),
-    makeSubscribe('/mempool-is-active'),
-    makeSubscribe('/peers'),
-    makeSubscribe('/addresses'),
-    makeSubscribe('/blacklist'),
-    makeSubscribe('/config')
-  ]);
-  eventSource = new EventSource(channelPath);
-  eventSource.addEventListener('message', handleChannelStream);
-  eventSource.addEventListener('error', () => {
-    if (eventSource.readyState !== EventSource.CONNECTING || bitcoinState.shipReconnecting) return;
-    bitcoinState.shipReconnecting = true;
-    renderBitcoinClient();
-  });
-  eventSource.addEventListener('open', () => {
-    refreshIsSynced();
-    if (!bitcoinState.shipReconnecting) return;
-    bitcoinState.shipReconnecting = false;
-    renderBitcoinClient();
-  });
-  updateBestFilterHeaderPolling();
+  try {
+    const response = await sendActions([
+      makeSubscribe(app, '/is-synced'),
+      makeSubscribe(app, '/mempool-is-active'),
+      makeSubscribe(app, '/peers'),
+      makeSubscribe(app, '/addresses'),
+      makeSubscribe(app, '/blacklist'),
+      makeSubscribe(app, '/config')
+    ]);
+    if (!response.ok) throw new Error(`Subscription request failed with status ${response.status}`);
+    updateBestFilterHeaderPolling();
+  } catch (error) {
+    console.error('Unable to connect to Bitcoin Client:', error);
+  }
 }
 
-async function handleChannelStream(event) {
-  const msg = JSON.parse(event.data);
-  sendActions([makeAck(msg.id)]);
-  //if (msg.response === 'quit') // TODO: resubscribe to the subPath associated with msg.id
-  if (msg.response !== 'diff') return;
-  if (msg.mark !== 'bitcoin-client-update') return;
+channelEvents.addEventListener('reconnecting', () => {
+  if (bitcoinState.shipReconnecting) return;
+  bitcoinState.shipReconnecting = true;
+  renderBitcoinClient();
+});
 
-  const update = parseBitcoinClientUpdate(msg.json);
+channelEvents.addEventListener('open', () => {
+  refreshIsSynced();
+  if (!bitcoinState.shipReconnecting) return;
+  bitcoinState.shipReconnecting = false;
+  renderBitcoinClient();
+});
+
+onChannelUpdate('bitcoin-client-update', handleChannelUpdate);
+
+function handleChannelUpdate(json) {
+  const update = parseBitcoinClientUpdate(json);
   if (!update) return;
 
   if (update.type === 'config') {
@@ -186,8 +178,8 @@ async function handleChannelStream(event) {
       if (firstUpdate && update.data) {
         bitcoinState.selectedTab = { type: 'mempool' };
       }
-      if (update.data && !subPathsToActIds['/mempool']) {
-        sendActions([makeSubscribe('/mempool')]);
+      if (update.data && !hasSubscription(app, '/mempool')) {
+        sendActions([makeSubscribe(app, '/mempool')]);
       }
       if (['mempool', 'config'].includes(bitcoinState.selectedTab.type)) renderBitcoinClient();
     }
@@ -511,14 +503,14 @@ function subscribeToBestBlock() {
   if (bestBlockSubscribed) return;
 
   bestBlockSubscribed = true;
-  sendActions([makeSubscribe('/best-block')]);
+  sendActions([makeSubscribe(app, '/best-block')]);
 }
 
 function unsubscribeFromBestBlock() {
   if (!bestBlockSubscribed) return;
 
   bestBlockSubscribed = false;
-  sendActions([makeUnsubscribe('/best-block')]);
+  sendActions([makeUnsubscribe(app, '/best-block')]);
 }
 
 function stopBestBlockPolling() {
@@ -550,9 +542,7 @@ function startBestBlockPolling() {
 async function refreshIsSynced() {
   const revision = syncStatusRevision;
   try {
-    const response = await fetch(`${scryBasePath}/is-synced.json`);
-    if (!response.ok) return;
-    const synced = unwrapBitcoinClientUpdate(await response.json(), 'is-synced');
+    const synced = unwrapBitcoinClientUpdate(await scry(app, '/is-synced'), 'is-synced');
     // A subscription update received during this request is more authoritative.
     if (typeof synced === 'boolean' && revision === syncStatusRevision) {
       handleIsSynced(synced);
@@ -568,13 +558,8 @@ async function pollBestBlock() {
   bestBlockPollInFlight = true;
 
   try {
-    const response = await fetch(`${scryBasePath}/best-block.json`);
-    if (!response.ok) {
-      throw new Error(`Best block scry failed with status ${response.status}`);
-    }
-
     const bestBlockJson = unwrapBitcoinClientUpdate(
-      await response.json(),
+      await scry(app, '/best-block'),
       'best-block'
     );
     if (!bitcoinState.isSynced) {
@@ -623,13 +608,8 @@ async function pollBestFilterHeader() {
 
   bestFilterHeaderPollInFlight = true;
   try {
-    const response = await fetch(`${scryBasePath}/best-filter-header.json`);
-    if (!response.ok) {
-      throw new Error(`Best filter header scry failed with status ${response.status}`);
-    }
-
     const data = unwrapBitcoinClientUpdate(
-      await response.json(),
+      await scry(app, '/best-filter-header'),
       'best-filter-header'
     );
     const height = Number(data?.['block-height']);
@@ -793,12 +773,7 @@ function handleBlockHeader(headerJson) {
 }
 
 async function scryBlockHeader(path) {
-  const response = await fetch(`${scryBasePath}${path}.json`);
-  if (!response.ok) {
-    throw new Error(`Header scry failed with status ${response.status}`);
-  }
-  const responseJson = await response.json();
-  const update = parseBitcoinClientUpdate(responseJson);
+  const update = parseBitcoinClientUpdate(await scry(app, path));
   if (!update || (update.type !== 'block-header-by-height' &&
                   update.type !== 'block-header-by-hash')) {
     throw new Error('Unexpected block header scry response');
@@ -871,15 +846,8 @@ async function scryFilterHeaderByHeight(height) {
   bitcoinState.filterHeaderHeightsInFlight.add(height);
   try {
     const hoonHeight = formatHoonDecimal(height);
-    const response = await fetch(
-      `${scryBasePath}/filter-header/height/${hoonHeight}.json`
-    );
-    if (!response.ok) {
-      throw new Error(`Filter header scry failed with status ${response.status}`);
-    }
-
     const filterHeader = unwrapBitcoinClientUpdate(
-      await response.json(),
+      await scry(app, `/filter-header/height/${hoonHeight}`),
       'filter-header-by-height'
     );
     if (typeof filterHeader !== 'string' || !/^[0-9a-f]{64}$/i.test(filterHeader)) {
@@ -1091,7 +1059,7 @@ function setSelectedBlock(header) {
       !bitcoinState.pendingBlocks.has(header.hash)) {
     bitcoinState.pendingBlocks.add(header.hash);
     const hoonHeight = formatHoonDecimal(header.height);
-    sendActions([makeSubscribe(`/block/height/${hoonHeight}`)]);
+    sendActions([makeSubscribe(app, `/block/height/${hoonHeight}`)]);
   }
 }
 
@@ -1309,46 +1277,8 @@ function hasNetworkConnection(state) {
   );
 }
 
-function sendActions(actArray) {
-  return fetch(channelPath, {
-    method: 'PUT',
-    body: JSON.stringify(actArray)
-  });
-}
-
-function makeSubscribe(subPath) {
-  channelActId++;
-  subPathsToActIds[subPath] = channelActId;
-  return {
-    id: channelActId,
-    action: 'subscribe',
-    ship: our,
-    app: app,
-    path: subPath
-  };
-}
-
-function makeUnsubscribe(subPath) {
-  channelActId++;
-  let subActId = subPathsToActIds[subPath];
-  delete subPathsToActIds[subPath];
-  return {
-    id: channelActId,
-    action: 'unsubscribe',
-    subscription: subActId
-  };
-}
-
 function makeBitcoinClientAction(action, jsonData) {
-  channelActId++;
-  return {
-    id: channelActId,
-    action: 'poke',
-    ship: our,
-    app: app,
-    mark: 'bitcoin-client-action',
-    json: { [action]: jsonData }
-  };
+  return makePoke(app, 'bitcoin-client-action', { [action]: jsonData });
 }
 
 function earthAddressJson(address) {
@@ -1401,23 +1331,6 @@ async function disconnectPeer(peer) {
     if (isBanning) ban.error = 'Unable to ban peer. Please try again.';
     renderBitcoinClient();
   }
-}
-
-function makeAck(eventId) {
-  channelActId++;
-  return {
-    id: channelActId,
-    action: 'ack',
-    "event-id": eventId
-  };
-}
-
-function makeChannelDelete() {
-  channelActId++;
-  return {
-    id: channelActId,
-    action: 'delete'
-  };
 }
 
 function isBitcoinVisible() {

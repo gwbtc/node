@@ -1,0 +1,91 @@
+const channelId = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+const channelPath = `/~/channel/${channelId}`;
+const subscriptions = new Map();
+const updateHandlers = new Map();
+let actionId = 0;
+let eventSource;
+let shipNameRequest;
+
+export const channelEvents = new EventTarget();
+
+export function getShipName() {
+  shipNameRequest ??= (async () => {
+    const embeddedName = document.documentElement.getAttribute('our');
+    if (embeddedName) return embeddedName.trim().replace(/^~/, '');
+    const response = await fetch('/~/name');
+    if (!response.ok) throw new Error(`Ship name request failed with status ${response.status}`);
+    const name = (await response.text()).trim().replace(/^~/, '');
+    if (!name) throw new Error('Ship name response was empty');
+    return name;
+  })().catch((error) => {
+    shipNameRequest = undefined;
+    throw error;
+  });
+  return shipNameRequest;
+}
+
+export async function scry(app, path) {
+  const response = await fetch(`/~/scry/${app}${path}.json`);
+  if (!response.ok) throw new Error(`Scry ${app}${path} failed with status ${response.status}`);
+  return response.json();
+}
+
+export function onChannelUpdate(mark, handler) {
+  if (!updateHandlers.has(mark)) updateHandlers.set(mark, new Set());
+  updateHandlers.get(mark).add(handler);
+}
+
+function startChannelStream() {
+  if (eventSource) return;
+  eventSource = new EventSource(channelPath);
+  eventSource.addEventListener('open', () => channelEvents.dispatchEvent(new Event('open')));
+  eventSource.addEventListener('error', () => {
+    if (eventSource.readyState === EventSource.CONNECTING) {
+      channelEvents.dispatchEvent(new Event('reconnecting'));
+    }
+  });
+  eventSource.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data);
+    sendActions([{ id: ++actionId, action: 'ack', 'event-id': message.id }])
+      .catch((error) => console.error('Unable to acknowledge channel event:', error));
+    if (message.response === 'diff') {
+      for (const handler of updateHandlers.get(message.mark) ?? []) handler(message.json);
+    }
+  });
+}
+
+export async function sendActions(actions) {
+  const needsShip = actions.some(({ action }) => action === 'subscribe' || action === 'poke');
+  const ship = needsShip ? await getShipName() : undefined;
+  const body = actions.map((action) =>
+    action.action === 'subscribe' || action.action === 'poke' ? { ...action, ship } : action
+  );
+  const response = await fetch(channelPath, {
+    method: 'PUT',
+    body: JSON.stringify(body)
+  });
+  // Eyre creates the channel on the first successful PUT.
+  if (response.ok) startChannelStream();
+  return response;
+}
+
+export function hasSubscription(app, path) {
+  return subscriptions.has(`${app}${path}`);
+}
+
+export function makeSubscribe(app, path) {
+  const id = ++actionId;
+  subscriptions.set(`${app}${path}`, id);
+  return { id, action: 'subscribe', app, path };
+}
+
+export function makeUnsubscribe(app, path) {
+  const key = `${app}${path}`;
+  const subscription = subscriptions.get(key);
+  subscriptions.delete(key);
+  return { id: ++actionId, action: 'unsubscribe', subscription };
+}
+
+export function makePoke(app, mark, json) {
+  return { id: ++actionId, action: 'poke', app, mark, json };
+}
