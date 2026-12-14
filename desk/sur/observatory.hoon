@@ -23,7 +23,13 @@
       [%put p=peers]
   ==
 ::
-+$  peers  (map @p peer)
++$  peers  (map @p peer-sample)
+::
++$  peer-sample
+  $:  per=peer
+      sampled-at=@da
+      activity-score=@ud  :: millionths of a message per minute
+  ==
 ::
 +$  peer
   $%  [%alien-ames ~]

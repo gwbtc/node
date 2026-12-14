@@ -25,7 +25,10 @@
 ++  decimal
   |=  num=@ud
   ^-  json
-  [%n (crip ((d-co:co 1) num))]
+  [%n (decimal-cord num)]
+::
+++  decimal-cord
+  |=(num=@ud (crip ((d-co:co 1) num)))
 ::
 ++  ship-json
   |=  who=@p
@@ -66,11 +69,22 @@
   ==
 ::
 ++  peer-item-json
-  |=  [who=@p per=peer:obs]
+  |=  [who=@p sam=peer-sample:obs]
   ^-  json
-  (object ~[['patp' (ship-json who)] ['peer' (peer-json per)]])
+  %-  object
+  :~  ['patp' (ship-json who)]
+      ['peer' (peer-json per.sam)]
+      ['activity-score' (activity-json activity-score.sam)]
+  ==
 ::
-::  Keep session keys, messages, ducts and authentication chains in nouns.
+++  activity-json
+  |=  score=@ud
+  ^-  json
+  =/  whole  (div score 1.000.000)
+  =/  fraction  (decimal-cord (add 1.000.000 (mod score 1.000.000)))
+  [%n (rap 3 ~[(decimal-cord whole) '.' (cut 3 [1 6] fraction)])]
+::
+::  Keep session keys, message payloads and authentication chains in nouns.
 ++  peer-json
   |=  per=peer:obs
   ^-  json
@@ -98,21 +112,37 @@
   :~  ['life' (decimal life.per)]
       ['rift' (decimal rift.per)]
       ['sponsor' (ship-json sponsor.per)]
-      ['pass' [%s (scot %ux pass.per)]]
-      ['public-keys' (public-keys-json public-keys.per)]
-      ['qos' (qos-json qos.per)]
       ['route' ?~(route.per ~ (ames-route-json u.route.per))]
-      :-  'flows'
-      %-  object
-      :~  ['sending' (decimal ~(wyt by snd.per))]
-          ['receiving' (decimal ~(wyt by rcv.per))]
-          ['remote-scries' (decimal ~(wyt by keens.per))]
-          ['closing' (bones-json closing.per)]
-          ['corked' (bones-json corked.per)]
-          ['halted' (bones-json halt.per)]
-          ['nacks' (decimal ~(wyt in nax.per))]
-      ==
+      ['qos' (qos-json qos.per)]
+      ['sending' (object (turn ~(tap by snd.per) ames-sending-json))]
+      ['receiving' (object (turn ~(tap by rcv.per) ames-receiving-json))]
+      ['by-bone' (by-bone-json by-bone.ossuary.per)]
+      ['halted' (bones-json halt.per)]
+      ['corked' (decimal ~(wyt in corked.per))]
   ==
+::
+++  ames-sending-json
+  |=  [bon=bone:ames pum=message-pump-state:ames]
+  ^-  [@t json]
+  [(decimal-cord bon) (object ~[['next' (decimal next.pum)]])]
+::
+++  ames-receiving-json
+  |=  [bon=bone:ames sin=message-sink-state:ames]
+  ^-  [@t json]
+  [(decimal-cord bon) (object ~[['last-acked' (decimal last-acked.sin)]])]
+::
+++  by-bone-json
+  |=  bones=(map bone:ames duct)
+  ^-  json
+  %-  object
+  %+  turn  ~(tap by bones)
+  |=  [bon=bone:ames duc=duct]
+  [(decimal-cord bon) [%a (turn duc wire-json)]]
+::
+++  wire-json
+  |=  wir=wire
+  ^-  json
+  [%a (turn wir |=(segment=@ta [%s segment]))]
 ::
 ++  mesa-json
   |=  per=fren-state:ames
@@ -121,23 +151,21 @@
   :~  ['life' (decimal life.per)]
       ['rift' (decimal rift.per)]
       ['sponsor' (ship-json sponsor.per)]
-      ['pass' [%s (scot %ux pass.per)]]
-      ['public-keys' (public-keys-json public-keys.per)]
+      ['lane' ?~(lane.per ~ (mesa-route-json u.lane.per))]
       ['qos' (qos-json qos.per)]
-      :-  'flows'
-      %-  object
-      :~  ['active' (decimal ~(wyt by flows.per))]
-          ['corked' (decimal ~(wyt in corked.per))]
-          ['remote-scries' (decimal ~(wyt by pit.per))]
-      ==
+      ['flows' (object (turn ~(tap by flows.per) mesa-flow-json))]
+      ['by-bone' (by-bone-json by-bone.ossuary.per)]
+      ['corked' (decimal ~(wyt in corked.per))]
   ==
 ::
-++  public-keys-json
-  |=  keys=[cry=@ux sgn=@ux]
-  ^-  json
+++  mesa-flow-json
+  |=  [[bon=bone:ames dir=dire:ames] flo=flow-state:ames]
+  ^-  [@t json]
+  :-  (rap 3 ~[(decimal-cord bon) '/' (scot %tas dir)])
   %-  object
-  :~  ['cry' [%s (scot %ux cry.keys)]]
-      ['sgn' [%s (scot %ux sgn.keys)]]
+  :~  ['next' (decimal next.snd.flo)]
+      ['last-acked' (decimal last-acked.rcv.flo)]
+      ['halt' [%b halt.flo]]
   ==
 ::
 ++  timestamp
@@ -175,5 +203,21 @@
   ?-  -.lan
     %&  (object ~[['type' [%s 'ship']] ['ship' (ship-json p.lan)]])
     %|  (object ~[['type' [%s 'address']] ['address' [%s (scot %ux p.lan)]]])
+  ==
+::
+++  mesa-route-json
+  |=  [hop=@ lan=lane:pact:ames]
+  ^-  json
+  (object ~[['hop' (decimal hop)] ['lane' (mesa-lane-json lan)]])
+::
+++  mesa-lane-json
+  |=  lan=lane:pact:ames
+  ^-  json
+  ?@  lan
+    (object ~[['type' [%s 'ship']] ['ship' (ship-json `@p`lan)]])
+  %-  object
+  :~  ['type' [%s ?:(?=(%if -.lan) 'ipv4' 'ipv6')]]
+      ['address' [%s (scot -.lan p.lan)]]
+      ['port' (decimal q.lan)]
   ==
 --

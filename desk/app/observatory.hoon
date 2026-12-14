@@ -105,8 +105,8 @@
     |=  [who=ship kno=?(%alien %known)]
     :-  %peer
         kno
-  =/  new
-    ^-  ^peers
+  =/  raw
+    ^-  (map ship peer)
     %-  ~(urn by pez)
     |=  [who=ship net=?(%peer %chum) kno=?(%alien %known)]
     ^-  peer
@@ -122,15 +122,22 @@
           %chum  [%mesa =+((ames-chum:scry who) ?>(?=(%known -<) ->))]
       ==
     ==
+  =/  new
+    ^-  ^peers
+    %-  ~(urn by raw)
+    |=  [who=@p per=peer]
+    (sample-peer (~(get by peers) who) per)
   =/  dif
     ^-  ^peers
     %-  ~(rep by new)
-    |=  [[who=@p per=peer] acc=^peers]
+    |=  [[who=@p sam=peer-sample] acc=^peers]
     =/  olp  (~(get by peers) who)
-    ?~  olp  (~(put by acc) who per)
-    ?.  =(per u.olp)  (~(put by acc) who per)
-    acc
+    ?~  olp  (~(put by acc) who sam)
+    ?:  =([per activity-score]:sam [per activity-score]:u.olp)  acc
+    (~(put by acc) who sam)
+  =/  removed=?  ?=(^ (~(dif by peers) new))
   =.  peers  new
+  ?:  removed  (emit (~(peers make-update ~) %all new))
   ?~  dif  cor
   %-  emit
   %-  ~(peers make-update ~)
@@ -143,7 +150,7 @@
   =/  olp  (~(got by peers) who)
   =/  nep
     ^-  peer
-    ?:  |(?=(%ames -.olp) ?=(%alien-ames -.olp))
+    ?:  |(?=(%ames -.per.olp) ?=(%alien-ames -.per.olp))
       =/  amz  (ames-peer:scry who)
       ?-  -.amz
           %alien  [%alien-ames ~]
@@ -154,14 +161,92 @@
         %alien  [%alien-mesa ~]
         %known  [%mesa `fren-state:ames`+.cuz]
     ==
-  ?:  =(olp nep)  cor
-  =.  peers  (~(put by peers) who nep)
+  =/  sam  (sample-peer `olp nep)
+  =.  peers  (~(put by peers) who sam)
+  ?:  =([per activity-score]:olp [per activity-score]:sam)  cor
   %-  emit
   %-  ~(peers make-update ~)
   :-  %put
   %-  malt
-  :~  [who nep]
+  :~  [who sam]
   ==
+::
+++  sample-peer
+  |=  [old=(unit peer-sample) new=peer]
+  ^-  peer-sample
+  ?~  old  [new now.bowl 0]
+  ?:  (lte now.bowl sampled-at.u.old)  u.old
+  =/  elapsed  (sub now.bowl sampled-at.u.old)
+  =/  millis  (div (mul 1.000 elapsed) ~s1)
+  ?:  =(0 millis)  u.old
+  =/  keep  (activity-decay millis)
+  =/  prior  (mul keep activity-score.u.old)
+  ::  A long gap gives us a new baseline, without credit for its advances.
+  ?:  (gth elapsed ~m30)  [new now.bowl (div prior decay-scale)]
+  =/  advances  (peer-advances per.u.old new)
+  =/  rate  (div (mul (mul advances 60.000) 1.000.000) millis)
+  =/  recent  (mul (sub decay-scale keep) rate)
+  [new now.bowl (div (add prior recent) decay-scale)]
+::
+++  decay-scale  1.000.000.000.000
+::
+::  Apply a 15-minute half-life in fixed point, using the elapsed milliseconds.
+++  activity-decay
+  |=  millis=@ud
+  ^-  @ud
+  =/  factor=@ud  999.999.229.837  :: decay-scale * 2^(-1 / 900000), rounded
+  =/  keep=@ud  decay-scale
+  |-
+  ?:  =(0 millis)  keep
+  %=  $
+    millis  (div millis 2)
+    factor  (div (mul factor factor) decay-scale)
+    keep    ?:(=(0 (mod millis 2)) keep (div (mul keep factor) decay-scale))
+  ==
+::
+++  peer-advances
+  |=  [old=peer new=peer]
+  ^-  @ud
+  ?:  &(?=(%ames -.old) ?=(%ames -.new))
+    ?.  =([life rift]:+.old [life rift]:+.new)  0
+    (add (ames-sent snd.old snd.new) (ames-received rcv.old rcv.new))
+  ?:  &(?=(%mesa -.old) ?=(%mesa -.new))
+    ?.  =([life rift]:+.old [life rift]:+.new)  0
+    %-  ~(rep by flows.new)
+    |=  [[sid=side:ames flo=flow-state:ames] total=@ud]
+    =/  prev  (~(get by flows.old) sid)
+    ?~  prev  total
+    %+  add  total
+    %+  add  (sequence-advance next.snd.u.prev next.snd.flo)
+    (sequence-advance last-acked.rcv.u.prev last-acked.rcv.flo)
+  0
+::
+++  ames-sent
+  |=  $:  old=(map bone:ames message-pump-state:ames)
+          new=(map bone:ames message-pump-state:ames)
+      ==
+  ^-  @ud
+  %-  ~(rep by new)
+  |=  [[bon=bone:ames pum=message-pump-state:ames] total=@ud]
+  =/  prev  (~(get by old) bon)
+  ?~  prev  total
+  (add total (sequence-advance next.u.prev next.pum))
+::
+++  ames-received
+  |=  $:  old=(map bone:ames message-sink-state:ames)
+          new=(map bone:ames message-sink-state:ames)
+      ==
+  ^-  @ud
+  %-  ~(rep by new)
+  |=  [[bon=bone:ames sin=message-sink-state:ames] total=@ud]
+  =/  prev  (~(get by old) bon)
+  ?~  prev  total
+  (add total (sequence-advance last-acked.u.prev last-acked.sin))
+::
+++  sequence-advance
+  |=  [old=@ud new=@ud]
+  ^-  @ud
+  (sub new (min old new))
 ::
 ++  make-update
   |_  for=(unit ship)
@@ -228,6 +313,7 @@
     ==
   ::
   ++  ames-peers
+    =-  (~(del by -) our.bowl)
     .^  (map ship ?(%alien %known))
         %ax
         /[(scot %p our.bowl)]//[(scot %da now.bowl)]/peers
@@ -241,6 +327,7 @@
     ==
   ::
   ++  ames-chums
+    =-  (~(del by -) our.bowl)
     .^  (map ship (pair ?(%peer %chum) ?(%alien %known)))
         %ax
         /[(scot %p our.bowl)]//[(scot %da now.bowl)]/chums/all

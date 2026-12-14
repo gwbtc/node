@@ -2,6 +2,7 @@ const channelId = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const channelPath = `/~/channel/${channelId}`;
 const subscriptions = new Map();
 const updateHandlers = new Map();
+const pendingPokes = new Map();
 let actionId = 0;
 let eventSource;
 let shipNameRequest;
@@ -46,8 +47,13 @@ function startChannelStream() {
   });
   eventSource.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
-    sendActions([{ id: ++actionId, action: 'ack', 'event-id': message.id }])
-      .catch((error) => console.error('Unable to acknowledge channel event:', error));
+    // Eyre's SSE event ID is separate from the action ID in the JSON body.
+    const eventId = Number(event.lastEventId);
+    if (event.lastEventId && Number.isSafeInteger(eventId)) {
+      sendActions([{ id: ++actionId, action: 'ack', 'event-id': eventId }])
+        .catch((error) => console.error('Unable to acknowledge channel event:', error));
+    }
+    if (message.response === 'poke') pendingPokes.get(message.id)?.(message);
     if (message.response === 'diff') {
       for (const handler of updateHandlers.get(message.mark) ?? []) handler(message.json);
     }
@@ -88,4 +94,23 @@ export function makeUnsubscribe(app, path) {
 
 export function makePoke(app, mark, json) {
   return { id: ++actionId, action: 'poke', app, mark, json };
+}
+
+export async function sendPokeAndWait(poke) {
+  let timeout;
+  try {
+    await new Promise((resolve, reject) => {
+      pendingPokes.set(poke.id, ({ ok, err }) => {
+        if (ok === 'ok') resolve();
+        else reject(new Error(Array.isArray(err) ? err.join('\n') : err || `Poke rejected by ${poke.app}`));
+      });
+      timeout = setTimeout(() => reject(new Error(`No poke acknowledgment from ${poke.app}`)), 30_000);
+      sendActions([poke]).then((response) => {
+        if (!response.ok) throw new Error(`Poke request failed with status ${response.status}`);
+      }).catch(reject);
+    });
+  } finally {
+    clearTimeout(timeout);
+    pendingPokes.delete(poke.id);
+  }
 }
