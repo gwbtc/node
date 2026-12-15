@@ -96,7 +96,7 @@ export function makePoke(app, mark, json) {
   return { id: ++actionId, action: 'poke', app, mark, json };
 }
 
-export async function sendPokeAndWait(poke) {
+export async function sendPokeAndWait(poke, followingActions = []) {
   let timeout;
   try {
     await new Promise((resolve, reject) => {
@@ -105,7 +105,7 @@ export async function sendPokeAndWait(poke) {
         else reject(new Error(Array.isArray(err) ? err.join('\n') : err || `Poke rejected by ${poke.app}`));
       });
       timeout = setTimeout(() => reject(new Error(`No poke acknowledgment from ${poke.app}`)), 30_000);
-      sendActions([poke]).then((response) => {
+      sendActions([poke, ...followingActions]).then((response) => {
         if (!response.ok) throw new Error(`Poke request failed with status ${response.status}`);
       }).catch(reject);
     });

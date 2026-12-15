@@ -1,10 +1,21 @@
-import { getShipName, makePoke, makeSubscribe, onChannelUpdate, scry, sendActions, sendPokeAndWait } from '../utils.js';
+import { getShipName, makePoke, makeSubscribe, onChannelUpdate, scry, sendPokeAndWait } from '../utils.js';
 
 const app = 'observatory';
 const peersByPatp = new Map();
 const openPeerTabs = new Set();
+const flowPagesByPatp = new Map();
+const peersPerPage = 16;
+const flowsPerPage = 5;
+let peersPage = 0;
 let selectedPeer = null;
 let ourIdentity = null;
+let peerGraphActivityTimer;
+let lastFullRefreshAt = null;
+const lastPeerRefreshes = new Map();
+let refreshAgeTimer;
+const minuteMs = 60_000;
+const peerRefreshInterval = 15 * minuteMs;
+const refreshAllPeers = { 'refresh-peers': null };
 const recentContactWindowSeconds = 30 * 60;
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const peerClusterPositions = [
@@ -19,14 +30,18 @@ function getPeerActivity(peer) {
   return { status, seconds };
 }
 
+function peerContactExpiry(status, seconds) {
+  const hasContactStatus = status === 'live' || status === 'dead';
+  return hasContactStatus && Number.isFinite(seconds) ? seconds + recentContactWindowSeconds : -Infinity;
+}
+
 function rankPeers(peers, nowSeconds = Date.now() / 1000) {
-  const recentCutoff = nowSeconds - recentContactWindowSeconds;
   const ranked = Array.from(peers, ([patp, { peer, activityScore }]) => {
     const { status, seconds } = getPeerActivity(peer);
     const hasContactStatus = status === 'live' || status === 'dead';
     const hasTimestamp = (hasContactStatus || status === 'unborn') && Number.isFinite(seconds);
     const timestamp = hasTimestamp ? seconds : -Infinity;
-    const recent = hasContactStatus && timestamp >= recentCutoff;
+    const recent = nowSeconds < peerContactExpiry(status, seconds);
     let priority = 1;
     if (recent) priority = 3;
     else if (hasContactStatus) priority = 2;
@@ -80,8 +95,7 @@ function setGraphPeerAction(group, patp) {
 function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
   const unused = new Map(Array.from(layer.children, group => [group.dataset.nodeKey, group]));
   for (const { patp, role, x, y, radius } of nodes) {
-    const duplicateSponsor = role === 'sponsor' && nodes.some(node => node.role === 'peer' && node.patp === patp);
-    const key = role === 'self' ? 'self' : duplicateSponsor ? `sponsor:${patp}` : patp;
+    const key = role === 'self' ? 'self' : patp;
     const transform = `translate(${x}px, ${y}px)`;
     let group = unused.get(key);
     unused.delete(key);
@@ -121,11 +135,41 @@ function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
   }
 }
 
-function overviewGraphLink(from, to) {
+function overviewGraphLink(from, to, clusterHeight) {
   const start = from.x + from.radius;
   const end = to.x - to.radius;
-  const bend = (start + end) / 2;
-  return { path: `M ${start} ${from.y} C ${bend} ${from.y}, ${bend} ${to.y}, ${end} ${to.y}` };
+  const midpoint = (start + end) / 2;
+  if (clusterHeight === undefined) {
+    return { path: `M ${start} ${from.y} C ${midpoint} ${from.y}, ${midpoint} ${to.y}, ${end} ${to.y}` };
+  }
+
+  const span = end - start;
+  const seed = peerGraphSeed(to.patp, 'overview');
+  const skew = (seed & 0xff) / 127.5 - 1;
+  const bow = (((seed >>> 8) & 0xff) / 127.5 - 1) * Math.min(clusterHeight * 0.24, span * 0.25);
+  const angle = (to.y - from.y) / clusterHeight * Math.PI * 0.37 + skew * 0.04;
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const startX = from.x + dx * from.radius;
+  const startY = from.y + dy * from.radius;
+  const handle = Math.min(span * 0.32, clusterHeight * 0.27);
+  const controlX = startX + dx * handle;
+  const controlY = startY + dy * handle;
+  const bend = midpoint + skew * span * 0.27;
+  return {
+    path: `M ${startX} ${startY} C ${controlX} ${controlY}, ${bend} ${to.y + bow}, ${end} ${to.y}`,
+    dotted: true
+  };
+}
+
+function peerGraphSeed(patp, linkKey) {
+  // Patps and link keys contain only ASCII bytes.
+  const key = `${patp}/${linkKey}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index++) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 function peerFlowGraphLinks(flows, left, right, height) {
@@ -138,11 +182,17 @@ function peerFlowGraphLinks(flows, left, right, height) {
   const upperCount = Math.ceil(active.length / 2);
   const pairOffset = Math.min(3, height * 0.12 / active.length);
   const midX = (left.x + right.x) / 2;
+  const maxDepthVariation = Math.min(height * 0.06, height * 0.18 / active.length);
 
   return active.flatMap(({ flow, sent, received }, index) => {
     const upper = index < upperCount;
     const progress = upper ? (upperCount - index) / upperCount : (index - upperCount + 1) / (active.length - upperCount);
-    const arc = (upper ? -1 : 1) * height * (0.09 + 0.24 * progress);
+    const seed = peerGraphSeed(right.patp, flow.bone);
+    const skew = (seed & 0xff) / 127.5 - 1;
+    const depthVariation = ((seed >>> 8) & 0xff) / 127.5 - 1;
+    const controlX = midX + (right.x - left.x) * 0.12 * skew;
+    const depth = height * (0.09 + 0.24 * progress) + maxDepthVariation * depthVariation;
+    const arc = (upper ? -1 : 1) * depth;
     const paired = sent > 0 && received > 0;
     const directions = [
       { sending: true, sequence: sent, offset: paired ? -pairOffset : 0 },
@@ -151,48 +201,107 @@ function peerFlowGraphLinks(flows, left, right, height) {
 
     return directions.filter(({ sequence }) => sequence > 0).map(({ sending, sequence, offset }) => {
       const controlY = left.y + 2 * (arc + offset);
-      const fan = Math.atan2(controlY - left.y, midX - left.x);
       const startNode = sending ? left : right;
       const endNode = sending ? right : left;
+      const startFan = Math.atan2(controlY - startNode.y, Math.abs(controlX - startNode.x));
+      const endFan = Math.atan2(controlY - endNode.y, Math.abs(controlX - endNode.x));
       const sign = sending ? 1 : -1;
-      const startX = startNode.x + sign * Math.cos(fan) * (startNode.radius + 2);
-      const startY = startNode.y + Math.sin(fan) * (startNode.radius + 2);
-      const endX = endNode.x - sign * Math.cos(fan) * (endNode.radius + 2);
-      const endY = endNode.y + Math.sin(fan) * (endNode.radius + 2);
-      const tangent = Math.atan2(endY - controlY, endX - midX);
-      const wing = angle => `${endX - 5 * Math.cos(angle)} ${endY - 5 * Math.sin(angle)}`;
-      const arrow = `M ${wing(tangent - Math.PI / 6)} L ${endX} ${endY} L ${wing(tangent + Math.PI / 6)}`;
-      const log = Math.log1p(sequence);
-      const intensity = 15 + 85 * log / (log + 3);
-      const color = sending ? 'var(--ui-ok)' : 'var(--observatory-receive-color)';
+      const startX = startNode.x + sign * Math.cos(startFan) * (startNode.radius + 2);
+      const startY = startNode.y + Math.sin(startFan) * (startNode.radius + 2);
+      const endX = endNode.x - sign * Math.cos(endFan) * (endNode.radius + 2);
+      const endY = endNode.y + Math.sin(endFan) * (endNode.radius + 2);
       const side = flow.side ? ` / %${flow.side}` : '';
+      const direction = sending ? 'send' : 'receive';
+      const directionLabel = sending ? 'Sending' : 'Receiving';
+      const phase = peerGraphSeed(right.patp, `${flow.bone}/${flow.side ?? ''}/${directionLabel}`) / 0x100000000;
+      const sequenceWeight = Math.log1p(sequence);
       return {
-        path: `M ${startX} ${startY} Q ${midX} ${controlY} ${endX} ${endY} ${arrow}`,
-        color: `color-mix(in srgb, ${color} ${intensity}%, var(--ui-accent))`,
-        title: `${flow.bone}${side} · ${sending ? 'Sending' : 'Receiving'} · Sequence ${sequence}`
+        path: `M ${startX} ${startY} Q ${controlX} ${controlY} ${endX} ${endY}`,
+        direction,
+        title: `${flow.bone}${side} · ${directionLabel} · Sequence ${sequence}`,
+        opacity: 0.28 + 0.68 * sequenceWeight / (sequenceWeight + 2.5),
+        phase
       };
     });
   });
 }
 
-function renderPeerGraphLinks(layer, links, animate) {
-  const key = JSON.stringify(links);
-  if (layer.dataset.links === key) return;
+function flowMessageGradients() {
+  const defs = svgElement('defs', {});
+  for (const direction of ['send', 'receive']) {
+    const gradient = svgElement('radialGradient', { id: `observatory-message-glow-${direction}` });
+    for (const [offset, opacity] of [[0, 0.64], [0.35, 0.35], [1, 0]]) {
+      gradient.append(svgElement('stop', {
+        offset, 'stop-opacity': opacity, 'stop-color': `var(--observatory-${direction}-color)`
+      }));
+    }
+    defs.append(gradient);
+  }
+  return defs;
+}
+
+function appendFlowMessages(layer, { path, direction, phase }, rate, startTime, firstPhase) {
+  const travel = 3;
+  const minimumCycle = 6;
+  const interval = 1 / rate;
+  const count = Math.floor(minimumCycle / interval) + 1;
+  const cycle = count * interval;
+  const arrival = travel / cycle;
+  const stagger = (phase - firstPhase + 1) % 1;
+
+  // Stagger reusable dots on the SVG timeline, with idle time after each trip.
+  for (let index = 0; index < count; index++) {
+    const dot = svgElement('circle', {
+      r: 4.5, opacity: 0, fill: `url(#observatory-message-glow-${direction})`
+    });
+    const begin = (startTime + (stagger + index) * interval).toFixed(6);
+    const timing = { begin: `${begin}s`, dur: `${cycle}s`, repeatCount: 'indefinite' };
+    dot.append(
+      svgElement('animateMotion', {
+        ...timing, path, calcMode: 'linear', keyPoints: '0;1;1', keyTimes: `0;${arrival};1`
+      }),
+      svgElement('animate', {
+        ...timing, attributeName: 'opacity', values: '0;1;1;0;0',
+        keyTimes: `0;${0.12 / cycle};${(travel - 0.12) / cycle};${arrival};1`
+      })
+    );
+    layer.append(dot);
+  }
+}
+
+function renderPeerGraphLinks(layer, links, messageRate, animate, viewChanged) {
+  const key = JSON.stringify([links, messageRate]);
+  if (!viewChanged && layer.dataset.links === key) return;
   layer.dataset.links = key;
+  if (messageRate === 0) {
+    delete layer.dataset.messageStartTime;
+  } else if (viewChanged || layer.dataset.messageStartTime === undefined) {
+    // Launch the first direction immediately, keeping the relative stagger of the others.
+    layer.dataset.messageStartTime = String(layer.ownerSVGElement.getCurrentTime());
+    layer.dataset.firstMessagePhase = String(links[0].phase);
+  }
+  const startTime = Number(layer.dataset.messageStartTime);
+  const firstPhase = Number(layer.dataset.firstMessagePhase);
 
   const old = layer.lastElementChild;
   const current = svgElement('g', {});
-  for (const { path, color, title } of links) {
+  const messages = svgElement('g', { class: 'observatory-peer-graph__messages', 'aria-hidden': 'true' });
+  for (const link of links) {
+    const { path, direction, title, opacity, dotted } = link;
     const line = svgElement('path', { class: 'observatory-peer-graph__link', d: path });
-    if (color) {
+    if (dotted) line.classList.add('observatory-peer-graph__link--dotted');
+    if (direction) {
       line.classList.add('observatory-peer-graph__link--flow');
-      line.style.stroke = color;
+      line.style.stroke = `var(--observatory-${direction}-color)`;
+      line.style.strokeOpacity = String(opacity);
       const label = svgElement('title', {});
       label.textContent = title;
       line.append(label);
+      if (messageRate > 0) appendFlowMessages(messages, link, messageRate, startTime, firstPhase);
     }
     current.append(line);
   }
+  if (messages.hasChildNodes()) current.append(messages);
   layer.append(current);
   if (old) {
     if (animate) {
@@ -211,6 +320,7 @@ function renderPeerGraphLinks(layer, links, animate) {
 }
 
 function renderPeerGraph(rankedPeers) {
+  clearTimeout(peerGraphActivityTimer);
   const panel = document.getElementById('observatory-peer-graph');
   if (!panel || !ourIdentity) return;
   const width = panel.clientWidth;
@@ -226,42 +336,52 @@ function renderPeerGraph(rankedPeers) {
   const ourNode = node(ourIdentity.patp, 'self', overview ? 0.38 : 0.26, 0.50, nodeRadius + 4);
   const nodes = [ourNode];
   const links = [];
+  let messageRate = 0;
   let description;
 
   if (overview) {
     const sponsor = ourIdentity.sponsor;
     description = `Peer overview for ${ourIdentity.patp}.`;
     if (sponsor && sponsor !== ourIdentity.patp) {
-      const sponsorNode = node(sponsor, 'sponsor', 0.16, compact ? 0.39 : 0.50);
+      const sponsorNode = node(sponsor, 'sponsor', 0.16, 0.35);
       nodes.unshift(sponsorNode);
       links.push(overviewGraphLink(sponsorNode, ourNode));
       description += ` Sponsor: ${sponsor}.`;
     }
 
     const ranked = rankedPeers ?? rankPeers(peersByPatp);
-    const topPeers = ranked.slice(0, peerClusterPositions.length);
+    const topPeers = ranked.filter(({ patp }) => patp !== sponsor).slice(0, peerClusterPositions.length);
     for (const [index, peer] of topPeers.entries()) {
       const [x, y] = peerClusterPositions[index];
       const peerNode = node(peer.patp, 'peer', x, y);
       nodes.push(peerNode);
-      links.push(overviewGraphLink(ourNode, peerNode));
+      links.push(overviewGraphLink(ourNode, peerNode, height));
     }
     if (topPeers.length) description += ` Top peers: ${topPeers.map(({ patp }) => patp).join(', ')}.`;
   } else {
     const peerNode = node(selectedPeer, 'peer', 0.74, 0.50);
     nodes.push(peerNode);
-    const peer = peersByPatp.get(selectedPeer)?.peer;
+    const { peer, activityScore } = peersByPatp.get(selectedPeer) ?? {};
     if (peer?.state) {
       const flows = getPeerFlows(peer.state, peer.type);
       links.push(...peerFlowGraphLinks(flows, ourNode, peerNode, height));
     }
+    const { status, seconds } = getPeerActivity(peer);
+    const remaining = peerContactExpiry(status, seconds) * 1000 - Date.now();
+    if (remaining > 0 && links.length) {
+      // Share the peer's launch rate across its active directions.
+      const score = Number.isFinite(activityScore) ? Math.max(0, activityScore) : 0;
+      const peerRate = Math.min(2.5, 0.18 + score / 10);
+      messageRate = Math.min(0.625, peerRate / links.length);
+      peerGraphActivityTimer = setTimeout(() => renderPeerGraph(), Math.min(remaining, 2_147_483_647));
+    }
     description = `Selected peer ${selectedPeer} and local ship ${ourIdentity.patp}.`;
   }
 
-  let svg = panel.firstElementChild;
+  let svg = panel.querySelector(':scope > svg');
   if (!svg) {
     svg = svgElement('svg', {});
-    svg.append(svgElement('g', {}), svgElement('g', {}));
+    svg.append(svgElement('g', {}), svgElement('g', {}), flowMessageGradients());
     svg.addEventListener('click', (event) => {
       const node = event.target.closest('[data-select-peer]');
       if (node) selectPeerTab(node.dataset.selectPeer, event.detail === 0);
@@ -277,9 +397,10 @@ function renderPeerGraph(rankedPeers) {
   }
   const view = selectedPeer ?? 'overview';
   const viewBox = `0 0 ${width} ${height}`;
-  const layout = JSON.stringify([view, viewBox, nodes, links]);
+  const layout = JSON.stringify([view, viewBox, nodes, links, messageRate]);
   if (svg.dataset.layout === layout) return;
-  const animate = svg.dataset.view !== view && svg.getAttribute('viewBox') === viewBox &&
+  const viewChanged = svg.dataset.view !== view;
+  const animate = viewChanged && svg.getAttribute('viewBox') === viewBox &&
     !matchMedia('(prefers-reduced-motion: reduce)').matches;
   svg.dataset.layout = layout;
   svg.dataset.view = view;
@@ -287,8 +408,29 @@ function renderPeerGraph(rankedPeers) {
   svg.setAttribute('class', `observatory-peer-graph${compact ? ' observatory-peer-graph--compact' : ''}`);
   svg.setAttribute('role', overview ? 'group' : 'img');
   svg.setAttribute('aria-label', description);
-  renderPeerGraphLinks(svg.children[0], links, animate);
+  renderPeerGraphLinks(svg.children[0], links, messageRate, animate, viewChanged);
   renderPeerGraphNodes(svg.children[1], nodes, compact, animate, overview);
+}
+
+function watchPeerGraphNavigation(panel) {
+  let pausedTime = null;
+  window.addEventListener('observatory:before-navigation', () => {
+    const { activeView, activeNetwork } = document.body.dataset;
+    const svg = panel.querySelector(':scope > svg');
+    if (!svg || activeView !== 'observatory' || activeNetwork !== 'urbit') return;
+    clearTimeout(peerGraphActivityTimer);
+    svg.pauseAnimations();
+    pausedTime = svg.getCurrentTime();
+  });
+  window.addEventListener('observatory:navigate', ({ detail }) => {
+    if (detail.view !== 'observatory' || detail.network !== 'urbit') return;
+    renderPeerGraph();
+    const svg = panel.querySelector(':scope > svg');
+    if (!svg || pausedTime === null) return;
+    svg.setCurrentTime(pausedTime);
+    svg.unpauseAnimations();
+    pausedTime = null;
+  });
 }
 
 function renderUrbitNetwork() {
@@ -298,6 +440,15 @@ function renderUrbitNetwork() {
   const graph = document.createElement('div');
   graph.id = 'observatory-peer-graph';
   graph.className = 'observatory-panel observatory-panel--top';
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'observatory-peer-graph__back';
+  back.textContent = '◀';
+  back.title = 'Back to Peers';
+  back.setAttribute('aria-label', 'Back to Peers');
+  back.hidden = true;
+  back.addEventListener('click', () => selectPeerTab(null));
+  graph.append(back);
 
   const panel = document.createElement('section');
   panel.className = 'observatory-panel observatory-panel--bottom';
@@ -327,6 +478,8 @@ function renderUrbitNetwork() {
     event.preventDefault();
     buttons[next].click();
   });
+  const refreshAge = document.createElement('time');
+  refreshAge.className = 'observatory-peer-toolbar__refresh-age';
   const refresh = document.createElement('button');
   refresh.type = 'button';
   refresh.className = 'observatory-peer-toolbar__refresh';
@@ -338,7 +491,10 @@ function renderUrbitNetwork() {
   refreshStatus.className = 'observatory-peer-toolbar__refresh-status';
   refreshStatus.setAttribute('role', 'status');
   refresh.addEventListener('click', () => refreshObservatoryPeers(refresh, refreshStatus));
-  toolbar.append(tabs, refresh, refreshStatus);
+  window.addEventListener('observatory:before-navigation', () => {
+    for (const animation of refresh.getAnimations()) animation.cancel();
+  });
+  toolbar.append(tabs, refreshAge, refresh, refreshStatus);
 
   const listPanel = document.createElement('div');
   listPanel.id = 'observatory-peer-list-panel';
@@ -368,6 +524,7 @@ function renderUrbitNetwork() {
 
   panel.append(toolbar, listPanel, detail);
   root.replaceChildren(graph, panel);
+  watchPeerGraphNavigation(graph);
   new ResizeObserver(() => renderPeerGraph()).observe(graph);
   renderPeerTabs();
 }
@@ -382,6 +539,7 @@ function closePeerTab(patp) {
   const tabs = [...openPeerTabs];
   const index = tabs.indexOf(patp);
   openPeerTabs.delete(patp);
+  flowPagesByPatp.delete(patp);
   if (selectedPeer === patp) {
     selectedPeer = (index === 0 ? tabs[1] : tabs[index - 1]) ?? null;
   }
@@ -394,6 +552,7 @@ function renderPeerTabs(focusSelected = false) {
   const refresh = document.querySelector('.observatory-peer-toolbar__refresh');
   const listPanel = document.getElementById('observatory-peer-list-panel');
   const detail = document.getElementById('observatory-peer-detail-panel');
+  const back = document.querySelector('.observatory-peer-graph__back');
   let activeTab;
 
   const [peersTab, ...peerTabs] = [null, ...openPeerTabs].map((patp) => {
@@ -430,8 +589,10 @@ function renderPeerTabs(focusSelected = false) {
   const refreshLabel = selectedPeer === null ? 'Refresh peers' : `Refresh ${selectedPeer}`;
   refresh.title = refreshLabel;
   refresh.setAttribute('aria-label', refreshLabel);
+  renderRefreshAge();
   listPanel.hidden = selectedPeer !== null;
   detail.hidden = selectedPeer === null;
+  back.hidden = selectedPeer === null;
   detail.setAttribute('aria-labelledby', activeTab.id);
   if (selectedPeer !== null) renderPeerDetail(detail);
   renderPeerGraph();
@@ -447,15 +608,25 @@ function renderPeerTabs(focusSelected = false) {
 
 async function refreshObservatoryPeers(button, status) {
   const peer = selectedPeer;
-  const action = peer === null ? { 'refresh-peers': null } : { 'refresh-peer': peer };
+  const action = peer === null ? refreshAllPeers : { 'refresh-peer': peer };
   const target = peer ?? 'peers';
   button.disabled = true;
   button.dataset.refreshState = 'pending';
   button.setAttribute('aria-busy', 'true');
   status.textContent = `Refreshing ${target}…`;
   try {
-    await sendPokeAndWait(makePoke(app, 'observatory-action', action));
-    button.dataset.refreshState = 'complete';
+    await requestPeerRefresh(action);
+    delete button.dataset.refreshState;
+    if (button.getClientRects().length) {
+      const highlight = { color: 'var(--ui-ok)', borderColor: 'var(--ui-ok)' };
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const frames = reducedMotion ? [highlight, highlight] : [
+        {},
+        { ...highlight, offset: 0.35, boxShadow: '0 0 0 3px color-mix(in srgb, var(--ui-ok) 25%, transparent)' },
+        {}
+      ];
+      button.animate(frames, { duration: 420, easing: 'ease-out' });
+    }
     status.textContent = `Refresh complete for ${target}.`;
   } catch (error) {
     button.dataset.refreshState = 'failed';
@@ -465,6 +636,39 @@ async function refreshObservatoryPeers(button, status) {
     button.disabled = false;
     button.removeAttribute('aria-busy');
   }
+}
+
+async function requestPeerRefresh(action, subscribe = false) {
+  const poke = makePoke(app, 'observatory-action', action);
+  await sendPokeAndWait(poke, subscribe ? [makeSubscribe(app, '/peers')] : []);
+  const acknowledgedAt = Date.now();
+  const peer = action['refresh-peer'];
+  if (peer) {
+    lastPeerRefreshes.set(peer, acknowledgedAt);
+  } else {
+    lastFullRefreshAt = acknowledgedAt;
+    lastPeerRefreshes.clear();
+  }
+  renderRefreshAge();
+}
+
+function renderRefreshAge() {
+  clearTimeout(refreshAgeTimer);
+  const label = document.querySelector('.observatory-peer-toolbar__refresh-age');
+  if (!label) return;
+  const lastRefreshAt = lastPeerRefreshes.get(selectedPeer) ?? lastFullRefreshAt;
+  if (lastRefreshAt === null) {
+    label.removeAttribute('datetime');
+    label.title = 'No refresh acknowledged yet';
+    label.textContent = '—';
+    return;
+  }
+  const age = Math.max(0, Date.now() - lastRefreshAt);
+  const minutes = Math.floor(age / minuteMs);
+  label.dateTime = new Date(lastRefreshAt).toISOString();
+  label.textContent = `${minutes}m ago`;
+  label.title = `Last refresh ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`;
+  refreshAgeTimer = setTimeout(renderRefreshAge, minuteMs - age % minuteMs);
 }
 
 function renderPeerTimestamp(seconds) {
@@ -493,6 +697,49 @@ function renderPeerFields(fields) {
     list.append(row);
   }
   return list;
+}
+
+function paginatePeerList(list, entries, { page, pageSize, label, renderItem, savePage }) {
+  if (entries.length <= pageSize) {
+    savePage(0);
+    list.append(...entries.map(renderItem));
+    return [list];
+  }
+
+  const pageCount = Math.ceil(entries.length / pageSize);
+  const pager = document.createElement('nav');
+  pager.className = 'transaction-pagination';
+  pager.setAttribute('aria-label', `${label} pages`);
+
+  const previous = document.createElement('button');
+  previous.type = 'button';
+  previous.className = 'transaction-pagination__button';
+  previous.setAttribute('aria-label', `Previous page of ${label}`);
+  previous.textContent = '←';
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'transaction-pagination__button';
+  next.setAttribute('aria-label', `Next page of ${label}`);
+  next.textContent = '→';
+  const status = document.createElement('span');
+  status.className = 'transaction-pagination__status';
+  status.setAttribute('aria-live', 'polite');
+
+  function showPage(target) {
+    page = Math.max(0, Math.min(target, pageCount - 1));
+    savePage(page);
+    const start = page * pageSize;
+    list.replaceChildren(...entries.slice(start, start + pageSize).map(renderItem));
+    previous.disabled = page === 0;
+    next.disabled = page === pageCount - 1;
+    status.textContent = `${page + 1} / ${pageCount}`;
+  }
+
+  previous.addEventListener('click', () => showPage(page - 1));
+  next.addEventListener('click', () => showPage(page + 1));
+  pager.append(previous, status, next);
+  showPage(page);
+  return [list, pager];
 }
 
 function renderPeerDuct(duct) {
@@ -577,7 +824,7 @@ function getPeerFlows(state, protocol) {
     (a.side ?? '').localeCompare(b.side ?? ''));
 }
 
-function renderPeerFlows(state, protocol) {
+function renderPeerFlows(state, protocol, patp) {
   const flows = getPeerFlows(state, protocol);
   const ducts = state['by-bone'] ?? {};
   const section = document.createElement('section');
@@ -592,9 +839,15 @@ function renderPeerFlows(state, protocol) {
   if (flows.length) {
     const list = document.createElement('ul');
     list.className = 'observatory-peer-flows__list';
-    list.append(...flows.map(renderPeerFlow));
-    section.append(list);
+    section.append(...paginatePeerList(list, flows, {
+      page: flowPagesByPatp.get(patp) ?? 0,
+      pageSize: flowsPerPage,
+      label: 'flows',
+      renderItem: renderPeerFlow,
+      savePage: page => flowPagesByPatp.set(patp, page)
+    }));
   } else {
+    flowPagesByPatp.delete(patp);
     const empty = document.createElement('p');
     empty.textContent = 'No flows open.';
     section.append(empty);
@@ -610,6 +863,21 @@ function renderPeerFlows(state, protocol) {
     ])));
   }
   return section;
+}
+
+function formatPeerLaneAddress(lane) {
+  if (lane.type === 'address') {
+    const hex = lane.address.replaceAll('.', '');
+    if (!/^0x[0-9a-f]{1,12}$/i.test(hex)) return null;
+    // Ames packs the IPv4 octets into the low 32 bits and the UDP port above them.
+    const packed = BigInt(hex);
+    const ip = [24n, 16n, 8n, 0n].map(shift => (packed >> shift) & 255n).join('.');
+    return `${ip}:${packed >> 32n}`;
+  }
+
+  if (lane.port == null) return null;
+  const ip = lane.address.replace(/^\./, '');
+  return lane.type === 'ipv6' ? `[${ip.replaceAll('.', ':')}]:${lane.port}` : `${ip}:${lane.port}`;
 }
 
 function renderPeerDetail(detail) {
@@ -645,16 +913,26 @@ function renderPeerDetail(detail) {
   const lane = transport?.lane;
   fields.push(['Lane type', lane?.type]);
   if (lane?.ship != null) fields.push(['Lane ship', lane.ship]);
-  if (lane?.address != null) fields.push(['Lane address', lane.address]);
-  if (lane?.port != null) fields.push(['Lane port', lane.port]);
+  if (typeof lane?.address === 'string') fields.push(['Lane address', formatPeerLaneAddress(lane)]);
+
+  const sponsor = state.sponsor;
+  let sponsorValue = sponsor === selectedPeer ? '~' : sponsor;
+  if (sponsorValue && sponsorValue !== '~') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'observatory-peer-detail__sponsor';
+    button.textContent = sponsor;
+    button.addEventListener('click', () => selectPeerTab(sponsor));
+    sponsorValue = button;
+  }
 
   const details = renderPeerFields([
     ['Life', state.life],
     ['Rift', state.rift],
-    ['Sponsor', state.sponsor],
+    ['Sponsor', sponsorValue],
     ...fields
   ]);
-  detail.replaceChildren(details, renderPeerFlows(state, protocol));
+  detail.replaceChildren(details, renderPeerFlows(state, protocol, selectedPeer));
 }
 
 function renderPeer(patp, peer) {
@@ -689,6 +967,7 @@ function renderPeers(rankedPeers) {
   if (!body) return;
 
   if (peersByPatp.size === 0) {
+    peersPage = 0;
     const status = document.createElement('p');
     status.textContent = 'No peers found.';
     body.replaceChildren(status);
@@ -698,10 +977,13 @@ function renderPeers(rankedPeers) {
   const list = document.createElement('ul');
   list.className = 'observatory-peer-list';
   list.setAttribute('aria-label', 'Urbit peers');
-  for (const { patp, peer } of rankedPeers) {
-    list.append(renderPeer(patp, peer));
-  }
-  body.replaceChildren(list);
+  body.replaceChildren(...paginatePeerList(list, rankedPeers, {
+    page: peersPage,
+    pageSize: peersPerPage,
+    label: 'peers',
+    renderItem: ({ patp, peer }) => renderPeer(patp, peer),
+    savePage: page => { peersPage = page; }
+  }));
 }
 
 function handleObservatoryUpdate(update) {
@@ -727,12 +1009,14 @@ function handleObservatoryUpdate(update) {
 
 async function watchObservatoryPeers() {
   onChannelUpdate('observatory-update', handleObservatoryUpdate);
+  const initialRefresh = requestPeerRefresh(refreshAllPeers, true);
+  setInterval(() => {
+    requestPeerRefresh(refreshAllPeers).catch(error => {
+      console.error('Unable to refresh Observatory peers:', error);
+    });
+  }, peerRefreshInterval);
   try {
-    const response = await sendActions([
-      makePoke(app, 'observatory-action', { 'refresh-peers': null }),
-      makeSubscribe(app, '/peers')
-    ]);
-    if (!response.ok) throw new Error(`Peer watch request failed with status ${response.status}`);
+    await initialRefresh;
   } catch (error) {
     console.error('Unable to watch Observatory peers:', error);
     const status = document.querySelector('.observatory-peer-list__body [role="status"]');
