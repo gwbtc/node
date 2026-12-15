@@ -1,4 +1,4 @@
-/-  *bitcoin-client,
+/-  *light-client,
     b-net=bitcoin-network
 /+  b-val=bitcoin-validation,
     b-ser=bitcoin-serialization,

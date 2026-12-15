@@ -1,4 +1,4 @@
-/-  *bitcoin-client,
+/-  *light-client,
     b-net=bitcoin-network
 |_  act=bitcoin-client-action
 ::
