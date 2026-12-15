@@ -1,5 +1,5 @@
 import {
-  channelEvents, hasSubscription, makePoke, makeSubscribe, makeUnsubscribe,
+  channelEvents, copyTextToClipboard, hasSubscription, makePoke, makeSubscribe, makeUnsubscribe,
   onChannelUpdate, scry, sendActions
 } from '../utils.js';
 
@@ -2086,33 +2086,6 @@ function BlockLoadingIndicator(blockHash) {
       }
     })))])
   ]);
-}
-
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // Fall through for browsers that expose but deny the Clipboard API.
-    }
-  }
-
-  const textarea = element('textarea', {
-    attributes: {
-      readonly: '',
-      'aria-hidden': 'true'
-    }
-  });
-  textarea.value = text;
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.append(textarea);
-  textarea.select();
-  const copied = document.execCommand('copy');
-  textarea.remove();
-
-  if (!copied) throw new Error('Clipboard copy failed');
 }
 
 function CopyBlockHashButton(blockHash) {

@@ -1,12 +1,18 @@
-import { getShipName, makePoke, makeSubscribe, onChannelUpdate, scry, sendPokeAndWait } from '../utils.js';
+import { copyTextToClipboard, getShipName, makePoke, makeSubscribe, onChannelUpdate, scry, sendPokeAndWait } from '../utils.js';
 
 const app = 'observatory';
 const peersByPatp = new Map();
+const sponsorPatps = new Set();
+const sponseePatps = new Set();
+const peerFilters = { sponsors: true, sponsees: true, groundwire: true, azimuth: true };
 const openPeerTabs = new Set();
+const peerHeadingsShowingPatps = new Set();
 const flowPagesByPatp = new Map();
 const peersPerPage = 16;
 const flowsPerPage = 5;
 let peersPage = 0;
+let peerSearchQuery = '';
+let peersReceived = false;
 let selectedPeer = null;
 let ourIdentity = null;
 let peerGraphActivityTimer;
@@ -78,12 +84,30 @@ function updateGraphNode(group, transform, opacity, animate) {
   });
 }
 
-function setGraphPeerAction(group, patp) {
+function formatCometNym(nym, verified, truncated = false) {
+  const words = nym.replace(/^\.+/, '').split('.').filter(Boolean);
+  if (!words.length) return '';
+  const prefix = verified ? '.' : '..';
+  return prefix + (truncated && words.length > 1 ? `${words[0]}...${words.at(-1)}` : words.join('.'));
+}
+
+function peerDisplayName(patp, truncated = false) {
+  const domain = peersByPatp.get(patp)?.peer?.state?.domain;
+  const identity = patp === ourIdentity?.patp ? ourIdentity : domain?.type === 'groundwire' ? domain : null;
+  if (identity?.nym) {
+    const nym = formatCometNym(identity.nym, identity.verified, truncated);
+    if (nym) return nym;
+  }
+  const words = patp.split(/-+/);
+  return truncated && words.length > 4 ? `${words[0]}_${words.at(-1)}` : patp;
+}
+
+function setGraphPeerAction(group, patp, name) {
   if (patp) {
     group.dataset.selectPeer = patp;
     group.setAttribute('role', 'button');
     group.setAttribute('tabindex', '0');
-    group.setAttribute('aria-label', `View peer ${patp}`);
+    group.setAttribute('aria-label', `View peer ${name}`);
   } else {
     delete group.dataset.selectPeer;
     group.removeAttribute('role');
@@ -94,7 +118,7 @@ function setGraphPeerAction(group, patp) {
 
 function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
   const unused = new Map(Array.from(layer.children, group => [group.dataset.nodeKey, group]));
-  for (const { patp, role, x, y, radius } of nodes) {
+  for (const { patp, role, x, y, radius, name, shortName } of nodes) {
     const key = role === 'self' ? 'self' : patp;
     const transform = `translate(${x}px, ${y}px)`;
     let group = unused.get(key);
@@ -102,11 +126,7 @@ function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
     if (!group) {
       group = svgElement('g', { 'data-node-key': key });
       const title = svgElement('title', {});
-      title.textContent = patp;
       const label = svgElement('text', { 'text-anchor': 'middle' });
-      const words = patp.split(/-+/);
-      // Non-comet patps have at most four hyphen-separated words.
-      label.textContent = words.length > 4 ? `${words[0]}_${words.at(-1)}` : patp;
       const hitArea = svgElement('circle', { class: 'observatory-peer-graph__hit-area' });
       group.append(title, hitArea, svgElement('circle', { class: 'observatory-peer-graph__dot' }), label);
       group.style.transform = transform;
@@ -114,11 +134,13 @@ function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
       layer.append(group);
     }
     group.setAttribute('class', `observatory-peer-graph__node--${role}`);
-    const [, hitArea, dot, label] = group.children;
+    const [title, hitArea, dot, label] = group.children;
+    title.textContent = name;
+    label.textContent = shortName;
     hitArea.setAttribute('r', radius + 6);
     dot.setAttribute('r', radius);
     label.setAttribute('y', radius + (compact ? 12 : 16));
-    setGraphPeerAction(group, overview && role !== 'self' ? patp : null);
+    setGraphPeerAction(group, overview && role !== 'self' ? patp : null, name);
     updateGraphNode(group, transform, 1, animate);
   }
 
@@ -330,7 +352,8 @@ function renderPeerGraph(rankedPeers) {
   const compact = width < 640;
   const nodeRadius = compact ? 6 : 9;
   const node = (patp, role, x, y, radius = nodeRadius) => ({
-    patp, role, x: x * width, y: y * height, radius
+    patp, role, x: x * width, y: y * height, radius,
+    name: peerDisplayName(patp), shortName: peerDisplayName(patp, true)
   });
   const overview = selectedPeer === null;
   const ourNode = node(ourIdentity.patp, 'self', overview ? 0.38 : 0.26, 0.50, nodeRadius + 4);
@@ -341,12 +364,12 @@ function renderPeerGraph(rankedPeers) {
 
   if (overview) {
     const sponsor = ourIdentity.sponsor;
-    description = `Peer overview for ${ourIdentity.patp}.`;
+    description = `Peer overview for ${ourNode.name}.`;
     if (sponsor && sponsor !== ourIdentity.patp) {
       const sponsorNode = node(sponsor, 'sponsor', 0.16, 0.35);
       nodes.unshift(sponsorNode);
       links.push(overviewGraphLink(sponsorNode, ourNode));
-      description += ` Sponsor: ${sponsor}.`;
+      description += ` Sponsor: ${sponsorNode.name}.`;
     }
 
     const ranked = rankedPeers ?? rankPeers(peersByPatp);
@@ -357,7 +380,7 @@ function renderPeerGraph(rankedPeers) {
       nodes.push(peerNode);
       links.push(overviewGraphLink(ourNode, peerNode, height));
     }
-    if (topPeers.length) description += ` Top peers: ${topPeers.map(({ patp }) => patp).join(', ')}.`;
+    if (topPeers.length) description += ` Top peers: ${topPeers.map(({ patp }) => peerDisplayName(patp)).join(', ')}.`;
   } else {
     const peerNode = node(selectedPeer, 'peer', 0.74, 0.50);
     nodes.push(peerNode);
@@ -375,7 +398,7 @@ function renderPeerGraph(rankedPeers) {
       messageRate = Math.min(0.625, peerRate / links.length);
       peerGraphActivityTimer = setTimeout(() => renderPeerGraph(), Math.min(remaining, 2_147_483_647));
     }
-    description = `Selected peer ${selectedPeer} and local ship ${ourIdentity.patp}.`;
+    description = `Selected peer ${peerNode.name} and local ship ${ourNode.name}.`;
   }
 
   let svg = panel.querySelector(':scope > svg');
@@ -514,7 +537,10 @@ function renderUrbitNetwork() {
   status.setAttribute('role', 'status');
   status.textContent = 'Loading peers…';
   body.append(status);
-  listPanel.append(header, body);
+  const controls = document.createElement('div');
+  controls.className = 'observatory-peer-list__controls';
+  controls.append(renderPeerSearch(body), renderPeerFilters());
+  listPanel.append(controls, header, body);
 
   const detail = document.createElement('div');
   detail.id = 'observatory-peer-detail-panel';
@@ -539,6 +565,7 @@ function closePeerTab(patp) {
   const tabs = [...openPeerTabs];
   const index = tabs.indexOf(patp);
   openPeerTabs.delete(patp);
+  peerHeadingsShowingPatps.delete(patp);
   flowPagesByPatp.delete(patp);
   if (selectedPeer === patp) {
     selectedPeer = (index === 0 ? tabs[1] : tabs[index - 1]) ?? null;
@@ -561,7 +588,7 @@ function renderPeerTabs(focusSelected = false) {
     button.type = 'button';
     button.className = 'observatory-peer-tabs__tab';
     button.id = `observatory-peer-tab-${patp ?? 'list'}`;
-    button.textContent = patp ?? 'Peers';
+    button.textContent = patp === null ? 'Peers' : peerDisplayName(patp);
     button.tabIndex = selected ? 0 : -1;
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-selected', String(selected));
@@ -574,7 +601,7 @@ function renderPeerTabs(focusSelected = false) {
     close.type = 'button';
     close.className = 'observatory-peer-tabs__close';
     close.textContent = '×';
-    close.setAttribute('aria-label', `Close ${patp} tab`);
+    close.setAttribute('aria-label', `Close ${peerDisplayName(patp)} tab`);
     close.addEventListener('click', () => closePeerTab(patp));
 
     const group = document.createElement('div');
@@ -778,7 +805,7 @@ function renderPeerFlow(flow) {
   counters.className = 'observatory-peer-flow__counters';
   for (const [name, label, value] of [
     ['Sending', 'Next sequence', flow.next],
-    ['Receiving', 'Last acknowledged sequence', flow.lastAcked]
+    ['Receiving', 'Last acked sequence', flow.lastAcked]
   ]) {
     const group = document.createElement('section');
     const heading = document.createElement('h4');
@@ -880,12 +907,79 @@ function formatPeerLaneAddress(lane) {
   return lane.type === 'ipv6' ? `[${ip.replaceAll('.', ':')}]:${lane.port}` : `${ip}:${lane.port}`;
 }
 
+function renderPeerDetailHeading(patp, domain) {
+  const heading = document.createElement('header');
+  heading.className = 'observatory-peer-detail__heading';
+  const name = document.createElement('h2');
+  name.className = 'observatory-peer-detail__name';
+  const displayName = peerDisplayName(patp);
+  const canToggle = domain?.type === 'groundwire' && displayName !== patp;
+  name.textContent = canToggle && peerHeadingsShowingPatps.has(patp) ? patp : displayName;
+
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'block-data-panel__copy';
+  copy.textContent = 'Copy';
+  copy.setAttribute('aria-label', 'Copy full peer name');
+  copy.setAttribute('aria-live', 'polite');
+  let copyFeedbackTimer;
+  copy.addEventListener('click', async () => {
+    const text = name.textContent;
+    clearTimeout(copyFeedbackTimer);
+    let feedback;
+    try {
+      await copyTextToClipboard(text);
+      feedback = 'Copied';
+    } catch {
+      feedback = 'Copy failed';
+    }
+    if (!copy.isConnected || text !== name.textContent) return;
+    copy.textContent = feedback;
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = setTimeout(() => { copy.textContent = 'Copy'; }, 1_500);
+  });
+  heading.append(name, copy);
+
+  if (canToggle) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'observatory-peer-detail__name-toggle';
+    toggle.setAttribute('aria-label', 'Display mnemonym name');
+    const icon = document.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    toggle.append(icon);
+    const updateToggle = () => {
+      const showNym = !peerHeadingsShowingPatps.has(patp);
+      name.textContent = showNym ? displayName : patp;
+      icon.textContent = showNym ? '•' : '~';
+      toggle.title = showNym ? 'Switch to patp' : 'Switch to nym';
+      toggle.setAttribute('aria-pressed', String(showNym));
+    };
+    updateToggle();
+    toggle.addEventListener('click', () => {
+      if (!peerHeadingsShowingPatps.delete(patp)) peerHeadingsShowingPatps.add(patp);
+      updateToggle();
+      clearTimeout(copyFeedbackTimer);
+      copy.textContent = 'Copy';
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        for (const animation of icon.getAnimations()) animation.cancel();
+        icon.animate([{}, { color: 'var(--ui-ok)', transform: 'scale(1.4)', offset: 0.45 }, {}], {
+          duration: 320, easing: 'ease-out'
+        });
+      }
+    });
+    heading.append(toggle);
+  }
+  return heading;
+}
+
 function renderPeerDetail(detail) {
   const peer = peersByPatp.get(selectedPeer)?.peer;
+  const heading = renderPeerDetailHeading(selectedPeer, peer?.state?.domain);
   if (!peer) {
     const status = document.createElement('p');
     status.textContent = 'Peer data unavailable.';
-    detail.replaceChildren(status);
+    detail.replaceChildren(heading, status);
     return;
   }
 
@@ -898,7 +992,7 @@ function renderPeerDetail(detail) {
   ];
   const state = peer.state;
   if (!state) {
-    detail.replaceChildren(renderPeerFields(fields));
+    detail.replaceChildren(heading, renderPeerFields(fields));
     return;
   }
 
@@ -921,7 +1015,8 @@ function renderPeerDetail(detail) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'observatory-peer-detail__sponsor';
-    button.textContent = sponsor;
+    button.dataset.sponsorPatp = sponsor;
+    button.textContent = peerDisplayName(sponsor);
     button.addEventListener('click', () => selectPeerTab(sponsor));
     sponsorValue = button;
   }
@@ -932,10 +1027,177 @@ function renderPeerDetail(detail) {
     ['Sponsor', sponsorValue],
     ...fields
   ]);
-  detail.replaceChildren(details, renderPeerFlows(state, protocol, selectedPeer));
+  detail.replaceChildren(heading, details, renderPeerFlows(state, protocol, selectedPeer));
 }
 
-function renderPeer(patp, peer) {
+function parsePeerSearch(query) {
+  const trimmed = query.trim().toLowerCase();
+  const needle = trimmed.replace(/^[~.]+/, '');
+  if (!/[a-z0-9]/.test(needle)) return null;
+  const words = /\s/.test(trimmed) && !/[~.]/.test(trimmed) ? needle.split(/\s+/) : null;
+  return { needle, words, preferPatp: trimmed.startsWith('~') };
+}
+
+function nymWordRank(nym, words) {
+  const nameWords = nym.toLowerCase().split('.').filter(Boolean);
+  if (!words.every(word => nameWords.some(name => name.startsWith(word)))) return Infinity;
+  const sequenceAt = (sequence, start) =>
+    sequence.every((word, index) => nameWords[start + index]?.startsWith(word));
+  if (nameWords.some((_, index) => sequenceAt(words, index))) return 0;
+  if (words.length <= nameWords.length) {
+    for (let split = 1; split < words.length; split++) {
+      if (sequenceAt(words.slice(0, split), 0) &&
+          sequenceAt(words.slice(split), nameWords.length - words.length + split)) return 1;
+    }
+  }
+  return 2;
+}
+
+function peerSearchMatches(peers, { needle, words, preferPatp }) {
+  const rank = (names) => {
+    const normalized = names.filter(Boolean).map(name => name.toLowerCase().replace(/^[~.]+/, ''));
+    if (normalized.includes(needle)) return 0;
+    if (normalized.some(name => name.startsWith(needle))) return 1;
+    return normalized.some(name => name.includes(needle)) ? 2 : Infinity;
+  };
+  return peers.map(entry => {
+    const { patp } = entry;
+    const name = peerDisplayName(patp);
+    const nym = name === patp ? '' : name;
+    const patpWords = patp.split(/-+/);
+    const shortPatp = patpWords.length > 1 ? `${patpWords[0]}_${patpWords.at(-1)}` : patp;
+    const patpRank = words ? Infinity : rank([patp, shortPatp]);
+    const nymRank = words ? nymWordRank(nym, words) : rank([nym, nym && peerDisplayName(patp, true)]);
+    const searchName = patpRank < nymRank || (patpRank === nymRank && preferPatp) ? patp : nym;
+    return { ...entry, searchName, searchRank: Math.min(patpRank, nymRank) };
+  }).filter(entry => Number.isFinite(entry.searchRank))
+    .sort((a, b) => a.searchRank - b.searchRank || a.patp.localeCompare(b.patp));
+}
+
+function highlightPeerSearch(element, name, { needle, words }) {
+  const lower = name.toLowerCase();
+  const highlighted = new Set();
+  if (words) {
+    for (const match of lower.matchAll(/[^.]+/g)) {
+      for (const word of words) {
+        if (match[0].startsWith(word)) {
+          for (let i = 0; i < word.length; i++) highlighted.add(match.index + i);
+        }
+      }
+    }
+  } else {
+    // Map an abbreviated match back to the corresponding letters in the full name.
+    const offset = name.match(/^[~.]+/)?.[0].length ?? 0;
+    const variants = [Array.from({ length: name.length - offset }, (_, i) => offset + i)];
+    const segments = [...lower.matchAll(/[^~.\-]+/g)];
+    const isPatp = name.startsWith('~');
+    if (segments.length > 1) {
+      const first = segments[0];
+      const last = segments.at(-1);
+      variants.push([
+        ...Array.from({ length: first[0].length }, (_, i) => first.index + i),
+        ...Array(isPatp ? 1 : 3).fill(null),
+        ...Array.from({ length: last[0].length }, (_, i) => last.index + i)
+      ]);
+    }
+    for (const indices of variants) {
+      const text = indices.map(i => i === null ? (isPatp ? '_' : '.') : lower[i]).join('');
+      for (let start = text.indexOf(needle); start !== -1; start = text.indexOf(needle, start + 1)) {
+        for (const i of indices.slice(start, start + needle.length)) {
+          if (i !== null) highlighted.add(i);
+        }
+      }
+    }
+  }
+  for (let start = 0; start < name.length;) {
+    const matched = highlighted.has(start);
+    let end = start + 1;
+    while (end < name.length && highlighted.has(end) === matched) end++;
+    const part = name.slice(start, end);
+    if (matched) {
+      const mark = document.createElement('mark');
+      mark.textContent = part;
+      element.append(mark);
+    } else {
+      element.append(part);
+    }
+    start = end;
+  }
+}
+
+function renderPeerSearch(body) {
+  const form = document.createElement('form');
+  form.className = 'observatory-peer-search';
+  form.setAttribute('role', 'search');
+  const input = document.createElement('input');
+  input.type = 'search';
+  input.placeholder = 'Search for peers';
+  input.setAttribute('aria-label', input.placeholder);
+  input.autocomplete = 'off';
+  input.autocapitalize = 'none';
+  input.spellcheck = false;
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.textContent = '×';
+  clear.setAttribute('aria-label', 'Clear peer search');
+  clear.hidden = true;
+  form.append(input, clear);
+
+  const updateQuery = () => {
+    peerSearchQuery = input.value;
+    clear.hidden = !input.value;
+    peersPage = 0;
+    renderPeers();
+  };
+  const clearQuery = () => {
+    input.value = '';
+    updateQuery();
+    input.focus();
+  };
+  input.addEventListener('input', updateQuery);
+  clear.addEventListener('click', clearQuery);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (parsePeerSearch(peerSearchQuery)) body.querySelector('.observatory-peer-list__row')?.click();
+  });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && input.value) {
+      event.preventDefault();
+      clearQuery();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const rows = body.querySelectorAll('.observatory-peer-list__row');
+      if (!rows.length) return;
+      event.preventDefault();
+      rows[event.key === 'ArrowDown' ? 0 : rows.length - 1].focus();
+    }
+  });
+  body.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && input.value) {
+      event.preventDefault();
+      clearQuery();
+    } else if (event.target.matches('.observatory-peer-list__row') &&
+               (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const rows = [...body.querySelectorAll('.observatory-peer-list__row')];
+      const index = rows.indexOf(event.target);
+      event.preventDefault();
+      (rows[index + (event.key === 'ArrowDown' ? 1 : -1)] ?? input).focus();
+    }
+  });
+  window.addEventListener('keydown', event => {
+    const { activeView, activeNetwork } = document.body.dataset;
+    if (activeView !== 'observatory' || activeNetwork !== 'urbit' || event.key !== '/' ||
+        event.defaultPrevented || event.isComposing || event.repeat ||
+        event.ctrlKey || event.metaKey || event.altKey ||
+        event.target?.isContentEditable || event.target?.closest?.('input, textarea, select')) return;
+    event.preventDefault();
+    if (selectedPeer !== null) selectPeerTab(null, false);
+    input.focus();
+  });
+  return form;
+}
+
+function renderPeer(patp, peer, searchName, search) {
   const item = document.createElement('li');
   item.className = 'observatory-peer-list__item';
   const row = document.createElement('button');
@@ -945,7 +1207,8 @@ function renderPeer(patp, peer) {
   item.append(row);
   const name = document.createElement('span');
   name.className = 'observatory-peer-list__name';
-  name.textContent = patp;
+  if (searchName) highlightPeerSearch(name, searchName, search);
+  else name.textContent = peerDisplayName(patp);
   row.append(name);
 
   const alien = peer?.type === 'alien-ames' || peer?.type === 'alien-mesa';
@@ -962,14 +1225,57 @@ function renderPeer(patp, peer) {
   return item;
 }
 
-function renderPeers(rankedPeers) {
-  const body = document.querySelector('.observatory-peer-list__body');
-  if (!body) return;
+function renderPeerFilters() {
+  const controls = document.createDocumentFragment();
+  for (const [name, filters] of [
+    ['Sponsorship filters', ['sponsors', 'sponsees']],
+    ['Domain filters', ['groundwire', 'azimuth']]
+  ]) {
+    const group = document.createElement('fieldset');
+    group.className = 'observatory-peer-filters';
+    group.setAttribute('aria-label', name);
+    for (const filter of filters) {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = peerFilters[filter];
+      checkbox.addEventListener('change', () => {
+        peerFilters[filter] = checkbox.checked;
+        peersPage = 0;
+        renderPeers();
+      });
+      label.append(filter, checkbox);
+      group.append(label);
+    }
+    controls.append(group);
+  }
+  return controls;
+}
 
-  if (peersByPatp.size === 0) {
+function filterPeers(rankedPeers) {
+  const { sponsors, sponsees, groundwire, azimuth } = peerFilters;
+
+  return rankedPeers.filter(({ patp, peer }) => {
+    const domain = peer?.state?.domain?.type;
+    const matchesDomain = (groundwire && domain === 'groundwire') || (azimuth && domain === 'azimuth');
+    const matchesRole = (sponsors && sponsorPatps.has(patp)) || (sponsees && sponseePatps.has(patp));
+    return matchesDomain && matchesRole;
+  });
+}
+
+function renderPeers(rankedPeers = rankPeers(peersByPatp)) {
+  const body = document.querySelector('.observatory-peer-list__body');
+  if (!body || !peersReceived) return;
+
+  const search = parsePeerSearch(peerSearchQuery);
+  const filtered = filterPeers(rankedPeers);
+  const entries = search ? peerSearchMatches(filtered, search) : filtered;
+  if (entries.length === 0) {
     peersPage = 0;
     const status = document.createElement('p');
-    status.textContent = 'No peers found.';
+    status.className = 'observatory-peer-list__empty';
+    status.setAttribute('role', 'status');
+    status.textContent = search || peersByPatp.size ? 'No matching peers found.' : 'No peers found.';
     body.replaceChildren(status);
     return;
   }
@@ -977,11 +1283,11 @@ function renderPeers(rankedPeers) {
   const list = document.createElement('ul');
   list.className = 'observatory-peer-list';
   list.setAttribute('aria-label', 'Urbit peers');
-  body.replaceChildren(...paginatePeerList(list, rankedPeers, {
+  body.replaceChildren(...paginatePeerList(list, entries, {
     page: peersPage,
     pageSize: peersPerPage,
     label: 'peers',
-    renderItem: ({ patp, peer }) => renderPeer(patp, peer),
+    renderItem: ({ patp, peer, searchName }) => renderPeer(patp, peer, searchName, search),
     savePage: page => { peersPage = page; }
   }));
 }
@@ -989,6 +1295,7 @@ function renderPeers(rankedPeers) {
 function handleObservatoryUpdate(update) {
   const peers = update?.peers;
   if (!Array.isArray(peers?.peers) || !['all', 'put'].includes(peers.type)) return;
+  peersReceived = true;
 
   const previousSelection = peersByPatp.get(selectedPeer);
   if (peers.type === 'all') peersByPatp.clear();
@@ -997,6 +1304,24 @@ function handleObservatoryUpdate(update) {
       peersByPatp.set(entry.patp, { peer: entry.peer, activityScore: entry['activity-score'] });
     }
   }
+  sponsorPatps.clear();
+  sponseePatps.clear();
+  for (const [patp, { peer }] of peersByPatp) {
+    const sponsor = peer?.state?.sponsor;
+    if (!sponsor) continue;
+    sponsorPatps.add(sponsor);
+    if (sponsor !== patp) sponseePatps.add(patp);
+  }
+  for (const patp of openPeerTabs) {
+    const tab = document.getElementById(`observatory-peer-tab-${patp}`);
+    const name = peerDisplayName(patp);
+    if (tab && tab.textContent !== name) {
+      tab.textContent = name;
+      tab.nextElementSibling?.setAttribute('aria-label', `Close ${name} tab`);
+    }
+  }
+  const sponsor = document.querySelector('.observatory-peer-detail__sponsor');
+  if (sponsor) sponsor.textContent = peerDisplayName(sponsor.dataset.sponsorPatp);
   const rankedPeers = rankPeers(peersByPatp);
   renderPeers(rankedPeers);
   if (selectedPeer === null) renderPeerGraph(rankedPeers);
@@ -1020,7 +1345,7 @@ async function watchObservatoryPeers() {
   } catch (error) {
     console.error('Unable to watch Observatory peers:', error);
     const status = document.querySelector('.observatory-peer-list__body [role="status"]');
-    if (status) status.textContent = 'Unable to load peers.';
+    if (status && !peersReceived) status.textContent = 'Unable to load peers.';
   }
 }
 
@@ -1033,8 +1358,8 @@ async function loadObservatoryIdentity() {
     const { our, patp = our, sponsor, nym, verified } =
       response.our && typeof response.our === 'object' ? response.our : response;
     if (!patp) throw new Error('Missing Observatory patp');
-    ourIdentity = { patp, sponsor };
-    label = nym ? `${verified ? '.' : '..'}${nym.replace(/^\.+/, '')}` : patp;
+    ourIdentity = { patp, sponsor, nym, verified };
+    label = peerDisplayName(patp);
   } catch {
     try {
       label = `~${await getShipName()}`;

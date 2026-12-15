@@ -96,20 +96,35 @@
       %ames
     %-  object
     :~  ['type' [%s 'ames']]
-        ['state' (ames-json +.per)]
+        ['state' (ames-json domain.per p.per)]
     ==
       %mesa
     %-  object
     :~  ['type' [%s 'mesa']]
-        ['state' (mesa-json +.per)]
+        ['state' (mesa-json domain.per p.per)]
+    ==
+  ==
+::
+++  domain-json
+  |=  dom=domain:obs
+  ^-  json
+  ?-  -.dom
+      %azimuth
+    (object ~[['type' [%s 'azimuth']]])
+      %groundwire
+    %-  object
+    :~  ['type' [%s 'groundwire']]
+        ['verified' [%b verified.dom]]
+        ['nym' [%s nym.dom]]
     ==
   ==
 ::
 ++  ames-json
-  |=  per=peer-state:ames
+  |=  [dom=domain:obs per=peer-state:ames]
   ^-  json
   %-  object
-  :~  ['life' (decimal life.per)]
+  :~  ['domain' (domain-json dom)]
+      ['life' (decimal life.per)]
       ['rift' (decimal rift.per)]
       ['sponsor' (ship-json sponsor.per)]
       ['route' ?~(route.per ~ (ames-route-json u.route.per))]
@@ -145,10 +160,11 @@
   [%a (turn wir |=(segment=@ta [%s segment]))]
 ::
 ++  mesa-json
-  |=  per=fren-state:ames
+  |=  [dom=domain:obs per=fren-state:ames]
   ^-  json
   %-  object
-  :~  ['life' (decimal life.per)]
+  :~  ['domain' (domain-json dom)]
+      ['life' (decimal life.per)]
       ['rift' (decimal rift.per)]
       ['sponsor' (ship-json sponsor.per)]
       ['lane' ?~(lane.per ~ (mesa-route-json u.lane.per))]

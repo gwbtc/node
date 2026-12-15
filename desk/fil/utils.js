@@ -9,6 +9,31 @@ let shipNameRequest;
 
 export const channelEvents = new EventTarget();
 
+export async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Some browsers expose the Clipboard API but deny writes.
+    }
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.readOnly = true;
+  textarea.setAttribute('aria-hidden', 'true');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.append(textarea);
+  try {
+    textarea.select();
+    if (!document.execCommand('copy')) throw new Error('Clipboard copy failed');
+  } finally {
+    textarea.remove();
+  }
+}
+
 export function getShipName() {
   shipNameRequest ??= (async () => {
     const embeddedName = document.documentElement.getAttribute('our');

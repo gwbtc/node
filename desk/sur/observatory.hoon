@@ -34,8 +34,13 @@
 +$  peer
   $%  [%alien-ames ~]
       [%alien-mesa ~]
-      [%ames peer-state:ames]
-      [%mesa fren-state:ames]
+      [%ames =domain p=peer-state:ames]
+      [%mesa =domain p=fren-state:ames]
+    ==
+::
++$  domain
+  $%  [%azimuth ~]
+      [%groundwire verified=? nym=@t]
   ==
 ::
 +$  gw-comets  (list [gw-comet sponsor=(unit gw-comet)])

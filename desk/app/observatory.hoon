@@ -92,6 +92,7 @@
   ::
 ::
 ++  me  ~(. me:nym [.y 128 english])
+++  gw-agent  %gw-btc
 ::
 ++  refresh-peers
   ^+  cor
@@ -105,6 +106,10 @@
     |=  [who=ship kno=?(%alien %known)]
     :-  %peer
         kno
+  =/  [verified=(set @p) trusted=(set @p)]
+    ?.  (gall-running:scry gw-agent)  [~ ~]
+    :-  (~(uni in gw-confidential:scry) ~(key by gw-points:scry))
+        ~(key by gw-trusted:scry)
   =/  raw
     ^-  (map ship peer)
     %-  ~(urn by pez)
@@ -117,9 +122,10 @@
           %chum  [%alien-mesa ~]
       ==
         %known
+      =/  dom  (peer-domain who verified trusted)
       ?-  net
-          %peer  [%ames =+((ames-peer:scry who) ?>(?=(%known -<) ->))]
-          %chum  [%mesa =+((ames-chum:scry who) ?>(?=(%known -<) ->))]
+          %peer  [%ames dom =+((ames-peer:scry who) ?>(?=(%known -<) ->))]
+          %chum  [%mesa dom =+((ames-chum:scry who) ?>(?=(%known -<) ->))]
       ==
     ==
   =/  new
@@ -144,22 +150,37 @@
   :-  %put
       dif
 ::
+++  peer-domain
+  |=  [who=@p verified=(set @p) trusted=(set @p)]
+  ^-  domain
+  ?.  =(%pawn (clan:title who))  [%azimuth ~]
+  =/  ver=?  (~(has in verified) who)
+  ?.  |(ver (~(has in trusted) who))  [%azimuth ~]
+  [%groundwire ver (de:ship:me who)]
+::
 ++  refresh-peer
   |=  who=@p
   ^+  cor
   =/  olp  (~(got by peers) who)
+  =/  dom=domain
+    ?-  -.per.olp
+      %ames        domain.per.olp
+      %mesa        domain.per.olp
+      %alien-ames  [%azimuth ~]
+      %alien-mesa  [%azimuth ~]
+    ==
   =/  nep
     ^-  peer
     ?:  |(?=(%ames -.per.olp) ?=(%alien-ames -.per.olp))
       =/  amz  (ames-peer:scry who)
       ?-  -.amz
           %alien  [%alien-ames ~]
-          %known  [%ames `peer-state:ames`+.amz]
+          %known  [%ames dom `peer-state:ames`+.amz]
       ==
     =/  cuz  (ames-chum:scry who)
     ?-  -.cuz
         %alien  [%alien-mesa ~]
-        %known  [%mesa `fren-state:ames`+.cuz]
+        %known  [%mesa dom `fren-state:ames`+.cuz]
     ==
   =/  sam  (sample-peer `olp nep)
   =.  peers  (~(put by peers) who sam)
@@ -208,13 +229,13 @@
   |=  [old=peer new=peer]
   ^-  @ud
   ?:  &(?=(%ames -.old) ?=(%ames -.new))
-    ?.  =([life rift]:+.old [life rift]:+.new)  0
-    (add (ames-sent snd.old snd.new) (ames-received rcv.old rcv.new))
+    ?.  =([life rift]:p.old [life rift]:p.new)  0
+    (add (ames-sent snd.p.old snd.p.new) (ames-received rcv.p.old rcv.p.new))
   ?:  &(?=(%mesa -.old) ?=(%mesa -.new))
-    ?.  =([life rift]:+.old [life rift]:+.new)  0
-    %-  ~(rep by flows.new)
+    ?.  =([life rift]:p.old [life rift]:p.new)  0
+    %-  ~(rep by flows.p.new)
     |=  [[sid=side:ames flo=flow-state:ames] total=@ud]
-    =/  prev  (~(get by flows.old) sid)
+    =/  prev  (~(get by flows.p.old) sid)
     ?~  prev  total
     %+  add  total
     %+  add  (sequence-advance next.snd.u.prev next.snd.flo)
@@ -270,46 +291,53 @@
 ++  scry
   |%
   ::
+  ++  gall-running
+    |=  dap=term
+    .^  ?
+        %gu
+        /[(scot %p our.bowl)]/[(scot %tas dap)]/[(scot %da now.bowl)]/$
+    ==
+  ::
   ++  gw-points
     .^  (map @p gw-point)
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/points/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/points/noun
     ==
   ::
   ++  gw-trusted
     .^  (map @p @da)
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/trusted/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/trusted/noun
     ==
   ::
   ++  gw-confidential
     .^  (set @p)
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/confidential/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/confidential/noun
     ==
   ::
   ++  gw-attested
     .^  (map @p gw-satpoint)
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/attested/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/attested/noun
     ==
   ::
   ++  gw-sponsees
     .^  (map @p [life=@ud since=@da])
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/sponsees/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/sponsees/noun
     ==
   ::
   ++  gw-declined
     .^  (set @p)
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/declined/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/declined/noun
     ==
   ::
   ++  gw-custody
     .^  gw-custody-log
         %gx
-        /[(scot %p our.bowl)]/gw-btc/[(scot %da now.bowl)]/custody/noun
+        /[(scot %p our.bowl)]/[(scot %tas gw-agent)]/[(scot %da now.bowl)]/custody/noun
     ==
   ::
   ++  ames-peers
