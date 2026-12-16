@@ -2,15 +2,16 @@
 
 The `%node` desk: `%bitcoin-client`, a Bitcoin light client, and its explorer.
 
-## Build
+## Install
+
+`/desk` is the whole desk: copy it into a mounted desk and commit.
 
 ```sh
-zig build                          # assemble the desk in zig-out/
-zig build -Ddesk=/path/to/pier/node  # then replace a mounted desk with it
+cp -r desk/* /path/to/pier/node/
 ```
 
-`/desk` holds `%node`'s Bitcoin data model, which other desks import from
-here through their own `build.zig`:
+`/desk` also holds `%node`'s Bitcoin data model, which other desks import from
+here:
 
 - `/sur/bitcoin/common.hoon`: transactions, blocks, `$network`, `$block-id`
 - `/sur/bitcoin/network.hoon`: P2P messages
@@ -23,4 +24,5 @@ Chain types hold bytes as `$hexb`, first wire byte low; wallet and script
 code holds them as `$byts`, first byte high. `+hexb-to-byts` and
 `+byts-to-hexb` in `/lib/bitcoin/utils.hoon` convert.
 
-`build.zig` adds `/lib/bip32.hoon` from `gwbtc/urbit` at a pinned commit.
+`/lib/bip32.hoon` is vendored from `gwbtc/urbit`'s `pkg/base-dev` at
+`4ffe4db`, for the address tests.
