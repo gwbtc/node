@@ -15,19 +15,15 @@ const RepoImport = struct {
     paths: []const []const u8, // relative or prefix-qualified filepaths
 };
 
-// the bitcoin types %node shares with %gw-btc. gwbtc/groundwire is
-// their source, so both desks build from one file; bump the commit
-// whenever they change there
+// files /desk takes from other repos, pinned by commit
 const dependencies = [_]RepoImport{
     .{
-        .name = "groundwire",
-        .url = "https://github.com/gwbtc/groundwire",
-        .commit = "1dfe67cdd2343899b119bf68c7eadfc58bd4e873",
-        .prefix = "gw-btc",
+        .name = "base-dev",
+        .url = "https://github.com/gwbtc/urbit",
+        .commit = "4ffe4db53639b3e34af65febf370a6b0b3537b75",
+        .prefix = "pkg/base-dev",
         .paths = &.{
-            "sur/bitcoin-common.hoon",
-            "sur/bitcoin-network.hoon",
-            "sur/light-client.hoon",
+            "lib/bip32.hoon",
         },
     },
 };
