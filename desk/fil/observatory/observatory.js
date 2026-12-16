@@ -8,6 +8,7 @@ const peerFilters = { sponsors: true, sponsees: true, groundwire: true, azimuth:
 const openPeerTabs = new Set();
 const peerHeadingsShowingPatps = new Set();
 const flowPagesByPatp = new Map();
+const peerMessageClocks = new Map();
 const peersPerPage = 16;
 const flowsPerPage = 5;
 let peersPage = 0;
@@ -91,15 +92,16 @@ function formatCometNym(nym, verified, truncated = false) {
   return prefix + (truncated && words.length > 1 ? `${words[0]}...${words.at(-1)}` : words.join('.'));
 }
 
-function peerDisplayName(patp, truncated = false) {
-  const domain = peersByPatp.get(patp)?.peer?.state?.domain;
-  const identity = patp === ourIdentity?.patp ? ourIdentity : domain?.type === 'groundwire' ? domain : null;
-  if (identity?.nym) {
-    const nym = formatCometNym(identity.nym, identity.verified, truncated);
+function peerDisplayName(patp, full = false) {
+  const domain = patp === ourIdentity?.patp
+    ? ourIdentity.domain
+    : peersByPatp.get(patp)?.peer?.state?.domain;
+  if (domain?.type === 'groundwire' && domain.nym) {
+    const nym = formatCometNym(domain.nym, domain.verified, !full);
     if (nym) return nym;
   }
   const words = patp.split(/-+/);
-  return truncated && words.length > 4 ? `${words[0]}_${words.at(-1)}` : patp;
+  return !full && words.length === 8 ? `${words[0]}_${words.at(-1)}` : patp;
 }
 
 function setGraphPeerAction(group, patp, name) {
@@ -118,7 +120,7 @@ function setGraphPeerAction(group, patp, name) {
 
 function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
   const unused = new Map(Array.from(layer.children, group => [group.dataset.nodeKey, group]));
-  for (const { patp, role, x, y, radius, name, shortName } of nodes) {
+  for (const { patp, role, x, y, radius, name } of nodes) {
     const key = role === 'self' ? 'self' : patp;
     const transform = `translate(${x}px, ${y}px)`;
     let group = unused.get(key);
@@ -136,7 +138,7 @@ function renderPeerGraphNodes(layer, nodes, compact, animate, overview) {
     group.setAttribute('class', `observatory-peer-graph__node--${role}`);
     const [title, hitArea, dot, label] = group.children;
     title.textContent = name;
-    label.textContent = shortName;
+    label.textContent = name;
     hitArea.setAttribute('r', radius + 6);
     dot.setAttribute('r', radius);
     label.setAttribute('y', radius + (compact ? 12 : 16));
@@ -291,19 +293,19 @@ function appendFlowMessages(layer, { path, direction, phase }, rate, startTime, 
   }
 }
 
-function renderPeerGraphLinks(layer, links, messageRate, animate, viewChanged) {
+function renderPeerGraphLinks(layer, links, messageRate, peer, animate, viewChanged) {
   const key = JSON.stringify([links, messageRate]);
   if (!viewChanged && layer.dataset.links === key) return;
   layer.dataset.links = key;
-  if (messageRate === 0) {
-    delete layer.dataset.messageStartTime;
-  } else if (viewChanged || layer.dataset.messageStartTime === undefined) {
-    // Launch the first direction immediately, keeping the relative stagger of the others.
-    layer.dataset.messageStartTime = String(layer.ownerSVGElement.getCurrentTime());
-    layer.dataset.firstMessagePhase = String(links[0].phase);
+  let clock = peerMessageClocks.get(peer);
+  if (messageRate > 0 && !clock) {
+    // Keep the first launch as the phase reference when returning to this peer.
+    clock = {
+      startTime: layer.ownerSVGElement.getCurrentTime(),
+      firstPhase: links[0].phase
+    };
+    peerMessageClocks.set(peer, clock);
   }
-  const startTime = Number(layer.dataset.messageStartTime);
-  const firstPhase = Number(layer.dataset.firstMessagePhase);
 
   const old = layer.lastElementChild;
   const current = svgElement('g', {});
@@ -319,7 +321,7 @@ function renderPeerGraphLinks(layer, links, messageRate, animate, viewChanged) {
       const label = svgElement('title', {});
       label.textContent = title;
       line.append(label);
-      if (messageRate > 0) appendFlowMessages(messages, link, messageRate, startTime, firstPhase);
+      if (messageRate > 0) appendFlowMessages(messages, link, messageRate, clock.startTime, clock.firstPhase);
     }
     current.append(line);
   }
@@ -353,7 +355,7 @@ function renderPeerGraph(rankedPeers) {
   const nodeRadius = compact ? 6 : 9;
   const node = (patp, role, x, y, radius = nodeRadius) => ({
     patp, role, x: x * width, y: y * height, radius,
-    name: peerDisplayName(patp), shortName: peerDisplayName(patp, true)
+    name: peerDisplayName(patp)
   });
   const overview = selectedPeer === null;
   const ourNode = node(ourIdentity.patp, 'self', overview ? 0.38 : 0.26, 0.50, nodeRadius + 4);
@@ -431,28 +433,29 @@ function renderPeerGraph(rankedPeers) {
   svg.setAttribute('class', `observatory-peer-graph${compact ? ' observatory-peer-graph--compact' : ''}`);
   svg.setAttribute('role', overview ? 'group' : 'img');
   svg.setAttribute('aria-label', description);
-  renderPeerGraphLinks(svg.children[0], links, messageRate, animate, viewChanged);
+  renderPeerGraphLinks(svg.children[0], links, messageRate, selectedPeer, animate, viewChanged);
   renderPeerGraphNodes(svg.children[1], nodes, compact, animate, overview);
 }
 
 function watchPeerGraphNavigation(panel) {
-  let pausedTime = null;
+  let paused = null;
   window.addEventListener('observatory:before-navigation', () => {
     const { activeView, activeNetwork } = document.body.dataset;
     const svg = panel.querySelector(':scope > svg');
     if (!svg || activeView !== 'observatory' || activeNetwork !== 'urbit') return;
     clearTimeout(peerGraphActivityTimer);
     svg.pauseAnimations();
-    pausedTime = svg.getCurrentTime();
+    paused = { svgTime: svg.getCurrentTime(), at: performance.now() };
   });
   window.addEventListener('observatory:navigate', ({ detail }) => {
     if (detail.view !== 'observatory' || detail.network !== 'urbit') return;
-    renderPeerGraph();
     const svg = panel.querySelector(':scope > svg');
-    if (!svg || pausedTime === null) return;
-    svg.setCurrentTime(pausedTime);
-    svg.unpauseAnimations();
-    pausedTime = null;
+    if (svg && paused) {
+      svg.setCurrentTime(paused.svgTime + (performance.now() - paused.at) / 1000);
+      svg.unpauseAnimations();
+      paused = null;
+    }
+    renderPeerGraph();
   });
 }
 
@@ -478,19 +481,18 @@ function renderUrbitNetwork() {
   panel.setAttribute('aria-label', 'Urbit peer data');
   const toolbar = document.createElement('header');
   toolbar.className = 'observatory-peer-toolbar';
-  const tabs = document.createElement('div');
-  tabs.className = 'observatory-peer-tabs';
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Urbit peers');
-  for (const group of ['fixed', 'open']) {
-    const strip = document.createElement('div');
-    strip.className = `observatory-peer-tabs__${group}`;
-    strip.setAttribute('role', 'presentation');
-    tabs.append(strip);
-  }
-  tabs.addEventListener('keydown', (event) => {
+  const fixedTabs = document.createElement('div');
+  fixedTabs.className = 'observatory-peer-tabs__fixed';
+  fixedTabs.setAttribute('role', 'tablist');
+  fixedTabs.setAttribute('aria-label', 'Urbit peers');
+  const openTabs = document.createElement('div');
+  openTabs.id = 'observatory-open-peer-tabs';
+  openTabs.className = 'observatory-peer-tabs__open';
+  openTabs.setAttribute('role', 'presentation');
+  fixedTabs.setAttribute('aria-owns', openTabs.id);
+  toolbar.addEventListener('keydown', (event) => {
     if (event.target.getAttribute('role') !== 'tab') return;
-    const buttons = [...tabs.querySelectorAll('[role="tab"]')];
+    const buttons = [...toolbar.querySelectorAll('[role="tab"]')];
     const index = buttons.indexOf(event.target);
     let next;
     if (event.key === 'ArrowRight') next = (index + 1) % buttons.length;
@@ -517,7 +519,13 @@ function renderUrbitNetwork() {
   window.addEventListener('observatory:before-navigation', () => {
     for (const animation of refresh.getAnimations()) animation.cancel();
   });
-  toolbar.append(tabs, refreshAge, refresh, refreshStatus);
+  const refreshControls = document.createElement('div');
+  refreshControls.className = 'observatory-peer-toolbar__refresh-controls';
+  refreshControls.append(refreshAge, refresh, refreshStatus);
+  const secondary = document.createElement('div');
+  secondary.className = 'observatory-peer-toolbar__secondary';
+  secondary.append(openTabs, refreshControls);
+  toolbar.append(fixedTabs, secondary);
 
   const listPanel = document.createElement('div');
   listPanel.id = 'observatory-peer-list-panel';
@@ -540,7 +548,10 @@ function renderUrbitNetwork() {
   const controls = document.createElement('div');
   controls.className = 'observatory-peer-list__controls';
   controls.append(renderPeerSearch(body), renderPeerFilters());
-  listPanel.append(controls, header, body);
+  const count = document.createElement('p');
+  count.className = 'observatory-peer-list__count';
+  count.setAttribute('role', 'status');
+  listPanel.append(controls, count, header, body);
 
   const detail = document.createElement('div');
   detail.id = 'observatory-peer-detail-panel';
@@ -567,6 +578,7 @@ function closePeerTab(patp) {
   openPeerTabs.delete(patp);
   peerHeadingsShowingPatps.delete(patp);
   flowPagesByPatp.delete(patp);
+  peerMessageClocks.delete(patp);
   if (selectedPeer === patp) {
     selectedPeer = (index === 0 ? tabs[1] : tabs[index - 1]) ?? null;
   }
@@ -613,7 +625,7 @@ function renderPeerTabs(focusSelected = false) {
 
   fixedStrip.replaceChildren(peersTab);
   openStrip.replaceChildren(...peerTabs);
-  const refreshLabel = selectedPeer === null ? 'Refresh peers' : `Refresh ${selectedPeer}`;
+  const refreshLabel = selectedPeer === null ? 'Refresh peers' : `Refresh ${peerDisplayName(selectedPeer)}`;
   refresh.title = refreshLabel;
   refresh.setAttribute('aria-label', refreshLabel);
   renderRefreshAge();
@@ -623,20 +635,13 @@ function renderPeerTabs(focusSelected = false) {
   detail.setAttribute('aria-labelledby', activeTab.id);
   if (selectedPeer !== null) renderPeerDetail(detail);
   renderPeerGraph();
-  if (focusSelected) {
-    activeTab.focus();
-  } else if (selectedPeer !== null) {
-    const strip = openStrip.getBoundingClientRect();
-    const tab = activeTab.parentElement.getBoundingClientRect();
-    if (tab.left < strip.left) openStrip.scrollLeft += tab.left - strip.left;
-    else if (tab.right > strip.right) openStrip.scrollLeft += tab.right - strip.right;
-  }
+  if (focusSelected) activeTab.focus();
 }
 
 async function refreshObservatoryPeers(button, status) {
   const peer = selectedPeer;
   const action = peer === null ? refreshAllPeers : { 'refresh-peer': peer };
-  const target = peer ?? 'peers';
+  const target = peer === null ? 'peers' : peerDisplayName(peer);
   button.disabled = true;
   button.dataset.refreshState = 'pending';
   button.setAttribute('aria-busy', 'true');
@@ -912,7 +917,7 @@ function renderPeerDetailHeading(patp, domain) {
   heading.className = 'observatory-peer-detail__heading';
   const name = document.createElement('h2');
   name.className = 'observatory-peer-detail__name';
-  const displayName = peerDisplayName(patp);
+  const displayName = peerDisplayName(patp, true);
   const canToggle = domain?.type === 'groundwire' && displayName !== patp;
   name.textContent = canToggle && peerHeadingsShowingPatps.has(patp) ? patp : displayName;
 
@@ -1006,7 +1011,7 @@ function renderPeerDetail(detail) {
   }
   const lane = transport?.lane;
   fields.push(['Lane type', lane?.type]);
-  if (lane?.ship != null) fields.push(['Lane ship', lane.ship]);
+  if (lane?.ship != null) fields.push(['Lane ship', peerDisplayName(lane.ship)]);
   if (typeof lane?.address === 'string') fields.push(['Lane address', formatPeerLaneAddress(lane)]);
 
   const sponsor = state.sponsor;
@@ -1062,12 +1067,12 @@ function peerSearchMatches(peers, { needle, words, preferPatp }) {
   };
   return peers.map(entry => {
     const { patp } = entry;
-    const name = peerDisplayName(patp);
+    const name = peerDisplayName(patp, true);
     const nym = name === patp ? '' : name;
     const patpWords = patp.split(/-+/);
     const shortPatp = patpWords.length > 1 ? `${patpWords[0]}_${patpWords.at(-1)}` : patp;
     const patpRank = words ? Infinity : rank([patp, shortPatp]);
-    const nymRank = words ? nymWordRank(nym, words) : rank([nym, nym && peerDisplayName(patp, true)]);
+    const nymRank = words ? nymWordRank(nym, words) : rank([nym, nym && peerDisplayName(patp)]);
     const searchName = patpRank < nymRank || (patpRank === nymRank && preferPatp) ? patp : nym;
     return { ...entry, searchName, searchRank: Math.min(patpRank, nymRank) };
   }).filter(entry => Number.isFinite(entry.searchRank))
@@ -1077,6 +1082,21 @@ function peerSearchMatches(peers, { needle, words, preferPatp }) {
 function highlightPeerSearch(element, name, { needle, words }) {
   const lower = name.toLowerCase();
   const highlighted = new Set();
+  const isPatp = name.startsWith('~');
+  const offset = name.match(/^[~.]+/)?.[0].length ?? 0;
+  const segments = [...lower.matchAll(/[^~.\-]+/g)];
+  const separator = isPatp ? '_' : '...';
+  const full = Array.from({ length: name.length - offset }, (_, i) => offset + i);
+  let abbreviated;
+  if (segments.length > 1) {
+    const first = segments[0];
+    const last = segments.at(-1);
+    abbreviated = [
+      ...Array.from({ length: first[0].length }, (_, i) => first.index + i),
+      ...Array(separator.length).fill(null),
+      ...Array.from({ length: last[0].length }, (_, i) => last.index + i)
+    ];
+  }
   if (words) {
     for (const match of lower.matchAll(/[^.]+/g)) {
       for (const word of words) {
@@ -1086,20 +1106,8 @@ function highlightPeerSearch(element, name, { needle, words }) {
       }
     }
   } else {
-    // Map an abbreviated match back to the corresponding letters in the full name.
-    const offset = name.match(/^[~.]+/)?.[0].length ?? 0;
-    const variants = [Array.from({ length: name.length - offset }, (_, i) => offset + i)];
-    const segments = [...lower.matchAll(/[^~.\-]+/g)];
-    const isPatp = name.startsWith('~');
-    if (segments.length > 1) {
-      const first = segments[0];
-      const last = segments.at(-1);
-      variants.push([
-        ...Array.from({ length: first[0].length }, (_, i) => first.index + i),
-        ...Array(isPatp ? 1 : 3).fill(null),
-        ...Array.from({ length: last[0].length }, (_, i) => last.index + i)
-      ]);
-    }
+    // Match both the full spelling and its searchable abbreviated form.
+    const variants = abbreviated ? [full, abbreviated] : [full];
     for (const indices of variants) {
       const text = indices.map(i => i === null ? (isPatp ? '_' : '.') : lower[i]).join('');
       for (let start = text.indexOf(needle); start !== -1; start = text.indexOf(needle, start + 1)) {
@@ -1109,11 +1117,15 @@ function highlightPeerSearch(element, name, { needle, words }) {
       }
     }
   }
-  for (let start = 0; start < name.length;) {
-    const matched = highlighted.has(start);
+  const visible = abbreviated && (!isPatp || segments.length === 8) ? abbreviated : full;
+  const hiddenMatch = visible !== full && [...highlighted].some(index => !visible.includes(index));
+  const text = name.slice(0, offset) + visible.map(index => index === null ? separator[0] : name[index]).join('');
+  const matches = [...Array(offset).fill(false), ...visible.map(index => index === null ? hiddenMatch : highlighted.has(index))];
+  for (let start = 0; start < text.length;) {
+    const matched = matches[start];
     let end = start + 1;
-    while (end < name.length && highlighted.has(end) === matched) end++;
-    const part = name.slice(start, end);
+    while (end < text.length && matches[end] === matched) end++;
+    const part = text.slice(start, end);
     if (matched) {
       const mark = document.createElement('mark');
       mark.textContent = part;
@@ -1270,6 +1282,9 @@ function renderPeers(rankedPeers = rankPeers(peersByPatp)) {
   const search = parsePeerSearch(peerSearchQuery);
   const filtered = filterPeers(rankedPeers);
   const entries = search ? peerSearchMatches(filtered, search) : filtered;
+  const count = document.querySelector('.observatory-peer-list__count');
+  const countText = `${entries.length.toLocaleString()} ${entries.length === 1 ? 'peer' : 'peers'}`;
+  if (count.textContent !== countText) count.textContent = countText;
   if (entries.length === 0) {
     peersPage = 0;
     const status = document.createElement('p');
@@ -1309,7 +1324,9 @@ function handleObservatoryUpdate(update) {
   for (const [patp, { peer }] of peersByPatp) {
     const sponsor = peer?.state?.sponsor;
     if (!sponsor) continue;
-    sponsorPatps.add(sponsor);
+    const sponsorDomain = peersByPatp.get(sponsor)?.peer?.state?.domain?.type;
+    const isAzimuthComet = sponsorDomain === 'azimuth' && sponsor.split(/-+/).length === 8;
+    if (!isAzimuthComet) sponsorPatps.add(sponsor);
     if (sponsor !== patp) sponseePatps.add(patp);
   }
   for (const patp of openPeerTabs) {
@@ -1355,11 +1372,11 @@ async function loadObservatoryIdentity() {
   let label;
   try {
     const response = await scry(app, '/our');
-    const { our, patp = our, sponsor, nym, verified } =
+    const { our, patp = our, sponsor, domain } =
       response.our && typeof response.our === 'object' ? response.our : response;
     if (!patp) throw new Error('Missing Observatory patp');
-    ourIdentity = { patp, sponsor, nym, verified };
-    label = peerDisplayName(patp);
+    ourIdentity = { patp, sponsor, domain };
+    label = peerDisplayName(patp, true);
   } catch {
     try {
       label = `~${await getShipName()}`;
@@ -1371,7 +1388,8 @@ async function loadObservatoryIdentity() {
 
   if (name) name.textContent = label ?? 'Identity unavailable';
   if (label) document.title = label;
-  renderPeerGraph();
+  if (peersByPatp.has(ourIdentity?.patp)) renderPeers();
+  renderPeerTabs();
 }
 
 renderUrbitNetwork();

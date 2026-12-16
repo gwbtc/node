@@ -119,18 +119,26 @@
 
 .observatory-peer-toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 12px;
   border-bottom: 1px solid var(--ui-border);
 }
 
-.observatory-peer-tabs {
+.observatory-peer-toolbar__secondary {
   display: flex;
   flex: 1;
   min-width: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.observatory-peer-toolbar__refresh-controls {
+  display: flex;
+  flex: none;
   align-items: center;
   gap: 12px;
+  margin-inline-start: auto;
 }
 
 .observatory-peer-toolbar__refresh-age {
@@ -209,7 +217,7 @@
 .observatory-peer-tabs__open {
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .observatory-peer-tabs__open:empty {
@@ -220,6 +228,7 @@
   display: flex;
   flex: none;
   align-items: center;
+  max-width: 100%;
 }
 
 .observatory-peer-tabs__tab,
@@ -234,6 +243,12 @@
 .observatory-peer-tabs__tab {
   padding: 5px 8px;
   white-space: nowrap;
+}
+
+.observatory-peer-tabs__group .observatory-peer-tabs__tab {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .observatory-peer-tabs__close {
@@ -429,7 +444,7 @@
   flex-wrap: wrap;
   align-items: stretch;
   gap: 12px 16px;
-  margin-bottom: 20px;
+  margin-bottom: 8px;
 }
 
 .observatory-peer-search {
@@ -502,6 +517,15 @@
   background: rgba(112, 197, 167, 0.18);
 }
 
+.observatory-peer-list__count {
+  margin: 0 6px 8px;
+  color: var(--ui-muted);
+}
+
+.observatory-peer-list__count:empty {
+  display: none;
+}
+
 .observatory-peer-list__empty {
   margin-top: 12px;
 }
@@ -570,23 +594,14 @@
   }
 
   .observatory-peer-toolbar,
-  .observatory-peer-tabs {
-    align-items: flex-start;
-  }
-
-  .observatory-peer-tabs__open {
+  .observatory-peer-toolbar__secondary {
     flex-wrap: wrap;
-    overflow: visible;
   }
 
-  .observatory-peer-tabs__group {
+  .observatory-peer-toolbar__secondary,
+  .observatory-peer-tabs__open {
+    flex-basis: max-content;
     max-width: 100%;
-  }
-
-  .observatory-peer-tabs__group .observatory-peer-tabs__tab {
-    min-width: 0;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
 
   .observatory-peer-detail__fields > div {

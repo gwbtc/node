@@ -50,6 +50,7 @@
   :~  ['our' (ship-json our.dat)]
       ['sponsor' (ship-json sponsor.dat)]
       ['protocol' (protocol-json protocol.dat)]
+      ['domain' (domain-json domain.dat)]
   ==
 ::
 ++  peers-json

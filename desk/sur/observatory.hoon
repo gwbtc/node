@@ -16,6 +16,7 @@
   $:  our=@p
       sponsor=@p
       =protocol
+      =domain
   ==
 ::
 +$  peers-update

@@ -43,6 +43,10 @@
   ?+  poe  ~
   ::
       [%x %our ~]
+    =/  dom=domain
+      ?.  &(=(%pawn (clan:title our.bowl)) (gall-running:scry gw-agent))
+        [%azimuth ~]
+      [%groundwire %.y (de:ship:me our.bowl)]
     :+  ~  ~
     :-  %observatory-update
     !>
@@ -51,6 +55,7 @@
     :*  our.bowl
         (jael-sein:scry our.bowl)
         protocol
+        dom
     ==
   ::
   ==
