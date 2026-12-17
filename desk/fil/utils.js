@@ -9,6 +9,33 @@ let shipNameRequest;
 
 export const channelEvents = new EventTarget();
 
+export function renderPanelLoading(label, { key, showLabel = false } = {}) {
+  const status = document.createElement('div');
+  status.className = 'panel-loading';
+  status.setAttribute('role', 'status');
+  if (key !== undefined) status.dataset.renderKey = key;
+  if (showLabel) {
+    const text = document.createElement('p');
+    text.className = 'panel-loading__label';
+    text.textContent = label;
+    status.append(text);
+  } else {
+    status.setAttribute('aria-label', label);
+  }
+
+  const dots = document.createElement('span');
+  dots.className = 'panel-loading__dots';
+  dots.setAttribute('aria-hidden', 'true');
+  for (let index = 0; index < 4; index++) {
+    const dot = document.createElement('span');
+    dot.className = 'panel-loading__dot';
+    dot.textContent = '■';
+    dots.append(dot);
+  }
+  status.append(dots);
+  return status;
+}
+
 export async function copyTextToClipboard(text) {
   if (navigator.clipboard?.writeText) {
     try {

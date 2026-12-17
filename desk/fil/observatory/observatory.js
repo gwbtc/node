@@ -1,4 +1,7 @@
-import { copyTextToClipboard, getShipName, makePoke, makeSubscribe, onChannelUpdate, scry, sendPokeAndWait } from '../utils.js';
+import {
+  copyTextToClipboard, getShipName, makePoke, makeSubscribe, onChannelUpdate,
+  renderPanelLoading, scry, sendPokeAndWait
+} from '../utils.js';
 
 const app = 'observatory';
 const peersByPatp = new Map();
@@ -11,12 +14,14 @@ const flowPagesByPatp = new Map();
 const peerMessageClocks = new Map();
 const peersPerPage = 16;
 const flowsPerPage = 5;
+const maxGraphFlowPairs = 15;
 let peersPage = 0;
 let peerSearchQuery = '';
 let peersReceived = false;
 let selectedPeer = null;
 let ourIdentity = null;
 let peerGraphActivityTimer;
+let nextFlowMessageGradientId = 0;
 let lastFullRefreshAt = null;
 const lastPeerRefreshes = new Map();
 let refreshAgeTimer;
@@ -196,12 +201,41 @@ function peerGraphSeed(patp, linkKey) {
   return hash >>> 0;
 }
 
+function flowLineColor(direction, count) {
+  const base = `var(--observatory-${direction}-color)`;
+  const green = 'var(--ui-ok)';
+  const yellow = '#ffe34d';
+  const red = '#ff4141';
+  if (count <= 1) return base;
+  if (count >= 167) return red;
+
+  const [from, to, low, high] = count <= 35 ? [base, green, 1, 35]
+    : count <= 100 ? [green, yellow, 35, 100]
+    : [yellow, red, 100, 167];
+  const percent = 100 * (count - low) / (high - low);
+  return `color-mix(in srgb, ${from}, ${to} ${percent}%)`;
+}
+
 function peerFlowGraphLinks(flows, left, right, height) {
-  const active = flows.map(flow => ({
+  const pairs = flows.slice(0, maxGraphFlowPairs).map(flow => ({
     flow,
-    sent: Number.isFinite(flow.next) ? flow.next - 1 : 0,
-    received: Number.isFinite(flow.lastAcked) ? flow.lastAcked : 0
-  })).filter(({ sent, received }) => sent > 0 || received > 0);
+    sent: { count: 0, sequence: 0 },
+    received: { count: 0, sequence: 0 }
+  }));
+  flows.forEach((flow, index) => {
+    const pair = pairs[index % maxGraphFlowPairs];
+    const sent = Number.isFinite(flow.next) ? flow.next - 1 : 0;
+    const received = Number.isFinite(flow.lastAcked) ? flow.lastAcked : 0;
+    if (sent > 0) {
+      pair.sent.count++;
+      pair.sent.sequence = Math.max(pair.sent.sequence, sent);
+    }
+    if (received > 0) {
+      pair.received.count++;
+      pair.received.sequence = Math.max(pair.received.sequence, received);
+    }
+  });
+  const active = pairs.filter(({ sent, received }) => sent.count || received.count);
   if (active.length === 0) return [];
   const upperCount = Math.ceil(active.length / 2);
   const pairOffset = Math.min(3, height * 0.12 / active.length);
@@ -217,13 +251,13 @@ function peerFlowGraphLinks(flows, left, right, height) {
     const controlX = midX + (right.x - left.x) * 0.12 * skew;
     const depth = height * (0.09 + 0.24 * progress) + maxDepthVariation * depthVariation;
     const arc = (upper ? -1 : 1) * depth;
-    const paired = sent > 0 && received > 0;
+    const paired = sent.count > 0 && received.count > 0;
     const directions = [
-      { sending: true, sequence: sent, offset: paired ? -pairOffset : 0 },
-      { sending: false, sequence: received, offset: paired ? pairOffset : 0 }
+      { sending: true, ...sent, offset: paired ? -pairOffset : 0 },
+      { sending: false, ...received, offset: paired ? pairOffset : 0 }
     ];
 
-    return directions.filter(({ sequence }) => sequence > 0).map(({ sending, sequence, offset }) => {
+    return directions.filter(({ count }) => count > 0).map(({ sending, count, sequence, offset }) => {
       const controlY = left.y + 2 * (arc + offset);
       const startNode = sending ? left : right;
       const endNode = sending ? right : left;
@@ -239,10 +273,14 @@ function peerFlowGraphLinks(flows, left, right, height) {
       const directionLabel = sending ? 'Sending' : 'Receiving';
       const phase = peerGraphSeed(right.patp, `${flow.bone}/${flow.side ?? ''}/${directionLabel}`) / 0x100000000;
       const sequenceWeight = Math.log1p(sequence);
+      const title = flows.length <= maxGraphFlowPairs
+        ? `${flow.bone}${side} · ${directionLabel} · Sequence ${sequence}`
+        : `${directionLabel} · ${count} ${count === 1 ? 'flow' : 'flows'} · Highest sequence ${sequence}`;
       return {
         path: `M ${startX} ${startY} Q ${controlX} ${controlY} ${endX} ${endY}`,
         direction,
-        title: `${flow.bone}${side} · ${directionLabel} · Sequence ${sequence}`,
+        title,
+        color: flowLineColor(direction, count),
         opacity: 0.28 + 0.68 * sequenceWeight / (sequenceWeight + 2.5),
         phase
       };
@@ -250,21 +288,17 @@ function peerFlowGraphLinks(flows, left, right, height) {
   });
 }
 
-function flowMessageGradients() {
-  const defs = svgElement('defs', {});
-  for (const direction of ['send', 'receive']) {
-    const gradient = svgElement('radialGradient', { id: `observatory-message-glow-${direction}` });
-    for (const [offset, opacity] of [[0, 0.64], [0.35, 0.35], [1, 0]]) {
-      gradient.append(svgElement('stop', {
-        offset, 'stop-opacity': opacity, 'stop-color': `var(--observatory-${direction}-color)`
-      }));
-    }
-    defs.append(gradient);
+function flowMessageGradient(id, color) {
+  const gradient = svgElement('radialGradient', { id });
+  for (const [offset, opacity] of [[0, 0.64], [0.35, 0.35], [1, 0]]) {
+    const stop = svgElement('stop', { offset, 'stop-opacity': opacity });
+    stop.style.stopColor = color;
+    gradient.append(stop);
   }
-  return defs;
+  return gradient;
 }
 
-function appendFlowMessages(layer, { path, direction, phase }, rate, startTime, firstPhase) {
+function appendFlowMessages(layer, { path, phase }, fill, rate, startTime, firstPhase) {
   const travel = 3;
   const minimumCycle = 6;
   const interval = 1 / rate;
@@ -275,9 +309,7 @@ function appendFlowMessages(layer, { path, direction, phase }, rate, startTime, 
 
   // Stagger reusable dots on the SVG timeline, with idle time after each trip.
   for (let index = 0; index < count; index++) {
-    const dot = svgElement('circle', {
-      r: 4.5, opacity: 0, fill: `url(#observatory-message-glow-${direction})`
-    });
+    const dot = svgElement('circle', { r: 4.5, opacity: 0, fill });
     const begin = (startTime + (stagger + index) * interval).toFixed(6);
     const timing = { begin: `${begin}s`, dur: `${cycle}s`, repeatCount: 'indefinite' };
     dot.append(
@@ -310,22 +342,31 @@ function renderPeerGraphLinks(layer, links, messageRate, peer, animate, viewChan
   const old = layer.lastElementChild;
   const current = svgElement('g', {});
   const messages = svgElement('g', { class: 'observatory-peer-graph__messages', 'aria-hidden': 'true' });
+  const gradients = svgElement('defs', {});
+  const messageFills = new Map();
   for (const link of links) {
-    const { path, direction, title, opacity, dotted } = link;
+    const { path, direction, title, color, opacity, dotted } = link;
     const line = svgElement('path', { class: 'observatory-peer-graph__link', d: path });
     if (dotted) line.classList.add('observatory-peer-graph__link--dotted');
     if (direction) {
       line.classList.add('observatory-peer-graph__link--flow');
-      line.style.stroke = `var(--observatory-${direction}-color)`;
+      line.style.stroke = color;
       line.style.strokeOpacity = String(opacity);
       const label = svgElement('title', {});
       label.textContent = title;
       line.append(label);
-      if (messageRate > 0) appendFlowMessages(messages, link, messageRate, clock.startTime, clock.firstPhase);
+      if (messageRate > 0) {
+        if (!messageFills.has(color)) {
+          const id = `observatory-message-glow-${nextFlowMessageGradientId++}`;
+          gradients.append(flowMessageGradient(id, color));
+          messageFills.set(color, `url(#${id})`);
+        }
+        appendFlowMessages(messages, link, messageFills.get(color), messageRate, clock.startTime, clock.firstPhase);
+      }
     }
     current.append(line);
   }
-  if (messages.hasChildNodes()) current.append(messages);
+  if (messages.hasChildNodes()) current.append(gradients, messages);
   layer.append(current);
   if (old) {
     if (animate) {
@@ -406,7 +447,7 @@ function renderPeerGraph(rankedPeers) {
   let svg = panel.querySelector(':scope > svg');
   if (!svg) {
     svg = svgElement('svg', {});
-    svg.append(svgElement('g', {}), svgElement('g', {}), flowMessageGradients());
+    svg.append(svgElement('g', {}), svgElement('g', {}));
     svg.addEventListener('click', (event) => {
       const node = event.target.closest('[data-select-peer]');
       if (node) selectPeerTab(node.dataset.selectPeer, event.detail === 0);
@@ -541,10 +582,7 @@ function renderUrbitNetwork() {
   }
   const body = document.createElement('div');
   body.className = 'observatory-peer-list__body';
-  const status = document.createElement('p');
-  status.setAttribute('role', 'status');
-  status.textContent = 'Loading peers…';
-  body.append(status);
+  body.append(renderPanelLoading('Loading peers', { showLabel: true }));
   const controls = document.createElement('div');
   controls.className = 'observatory-peer-list__controls';
   controls.append(renderPeerSearch(body), renderPeerFilters());
@@ -863,10 +901,10 @@ function renderPeerFlows(state, protocol, patp) {
   section.className = 'observatory-peer-flows';
   const heading = document.createElement('h2');
   heading.textContent = 'Flows';
-  const openHeading = document.createElement('h3');
-  openHeading.className = 'observatory-peer-flows__open';
-  openHeading.textContent = 'Open';
-  section.append(heading, renderPeerFields([['Closed', state.corked]]), openHeading);
+  section.append(heading, renderPeerFields([
+    ['Closed', state.corked],
+    ['Open', flows.length]
+  ]));
 
   if (flows.length) {
     const list = document.createElement('ul');
@@ -880,9 +918,6 @@ function renderPeerFlows(state, protocol, patp) {
     }));
   } else {
     flowPagesByPatp.delete(patp);
-    const empty = document.createElement('p');
-    empty.textContent = 'No flows open.';
-    section.append(empty);
   }
 
   const displayedDucts = new Set(flows.filter(flow => flow.duct !== undefined).map(flow => flow.bone));
@@ -1015,13 +1050,14 @@ function renderPeerDetail(detail) {
   if (typeof lane?.address === 'string') fields.push(['Lane address', formatPeerLaneAddress(lane)]);
 
   const sponsor = state.sponsor;
-  let sponsorValue = sponsor === selectedPeer ? '~' : sponsor;
-  if (sponsorValue && sponsorValue !== '~') {
+  const sponsorName = sponsor && sponsor !== selectedPeer ? peerDisplayName(sponsor) : null;
+  let sponsorValue = sponsor === selectedPeer ? '~' : sponsorName;
+  if (sponsorName && sponsor !== ourIdentity?.patp) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'observatory-peer-detail__sponsor';
     button.dataset.sponsorPatp = sponsor;
-    button.textContent = peerDisplayName(sponsor);
+    button.textContent = sponsorName;
     button.addEventListener('click', () => selectPeerTab(sponsor));
     sponsorValue = button;
   }
@@ -1325,8 +1361,9 @@ function handleObservatoryUpdate(update) {
     const sponsor = peer?.state?.sponsor;
     if (!sponsor) continue;
     const sponsorDomain = peersByPatp.get(sponsor)?.peer?.state?.domain?.type;
-    const isAzimuthComet = sponsorDomain === 'azimuth' && sponsor.split(/-+/).length === 8;
-    if (!isAzimuthComet) sponsorPatps.add(sponsor);
+    const segments = sponsor.split(/-+/).length;
+    const excluded = sponsorDomain === 'azimuth' && (segments === 2 || segments === 8);
+    if (!excluded) sponsorPatps.add(sponsor);
     if (sponsor !== patp) sponseePatps.add(patp);
   }
   for (const patp of openPeerTabs) {
@@ -1361,8 +1398,13 @@ async function watchObservatoryPeers() {
     await initialRefresh;
   } catch (error) {
     console.error('Unable to watch Observatory peers:', error);
-    const status = document.querySelector('.observatory-peer-list__body [role="status"]');
-    if (status && !peersReceived) status.textContent = 'Unable to load peers.';
+    const body = document.querySelector('.observatory-peer-list__body');
+    if (body && !peersReceived) {
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent = 'Unable to load peers.';
+      body.replaceChildren(status);
+    }
   }
 }
 

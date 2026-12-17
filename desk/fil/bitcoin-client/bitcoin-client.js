@@ -1,6 +1,6 @@
 import {
   channelEvents, copyTextToClipboard, hasSubscription, makePoke, makeSubscribe, makeUnsubscribe,
-  onChannelUpdate, scry, sendActions
+  onChannelUpdate, renderPanelLoading, scry, sendActions
 } from '../utils.js';
 
 const app = 'bitcoin-client';
@@ -2062,29 +2062,13 @@ function TransactionList(transactions, currentPage, blockHash) {
 }
 
 function BlockLoadingIndicator(blockHash) {
-  const dots = Array.from({ length: 4 }, (_, index) => [index, 0]);
   return element('section', {
     key: `block:${blockHash}:transactions`,
     className: 'block-transactions',
     attributes: { 'aria-labelledby': 'block-transactions-title' }
   }, [
     TransactionsHeader(blockHash),
-    element('div', {
-      key: `block:${blockHash}:loading`,
-      className: 'block-data-loading',
-      attributes: { role: 'status', 'aria-label': 'Loading transactions' }
-    }, [element('span', {
-      key: `block:${blockHash}:loading:dots`,
-      className: 'block-data-loading__dots',
-      attributes: { 'aria-hidden': 'true' }
-    }, dots.map(([column, row], index) => element('span', {
-      key: `block:${blockHash}:loading:dot:${index}`,
-      className: 'block-data-loading__dot',
-      text: '■',
-      attributes: {
-        style: `grid-column: ${column + 1}; grid-row: ${row + 1}; animation-delay: ${index * 0.15 - 0.6}s`
-      }
-    })))])
+    renderPanelLoading('Loading transactions', { key: `block:${blockHash}:loading` })
   ]);
 }
 

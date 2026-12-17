@@ -354,13 +354,6 @@
   font-size: 1rem;
 }
 
-.observatory-peer-flows > .observatory-peer-flows__open {
-  border-bottom: 1px solid var(--ui-border);
-  padding: 6px 0;
-  color: inherit;
-  font-weight: inherit;
-}
-
 .observatory-peer-flows__list {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

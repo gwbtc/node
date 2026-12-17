@@ -50,6 +50,46 @@ dd {
   margin: 0;
 }
 
+.panel-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 92px;
+}
+
+.panel-loading__label {
+  margin-block: 12px;
+}
+
+.panel-loading__dots {
+  display: grid;
+  grid-template-columns: repeat(4, calc(1ch + 0.04em));
+  grid-template-rows: 1.28em;
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: 0.84rem;
+  font-variant-ligatures: none;
+  letter-spacing: 0.04em;
+  line-height: 1.28;
+}
+
+.panel-loading__dot {
+  display: grid;
+  place-items: center;
+  opacity: 0.25;
+  animation: panel-loading-scan 0.6s linear infinite;
+}
+
+.panel-loading__dot:nth-child(2) { animation-delay: -0.45s; }
+.panel-loading__dot:nth-child(3) { animation-delay: -0.3s; }
+.panel-loading__dot:nth-child(4) { animation-delay: -0.15s; }
+
+@keyframes panel-loading-scan {
+  0%, 25% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
 .comet-identity-panel__name {
   display: flex;
   align-items: center;
@@ -1408,6 +1448,10 @@ p.mn-empty.mn-ships {
 /* Reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
+  .panel-loading__dot {
+    animation: none;
+  }
+
   :is(.topbar, [data-view="my-node"]) *,
   :is(.topbar, [data-view="my-node"]) *::before {
     transition: none;
